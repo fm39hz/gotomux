@@ -30,13 +30,15 @@ type PaneSpec struct {
 }
 
 func (w WindowSpec) SessionDTO() Window {
-	window:=Window{Idx:w.Idx,Name:w.Name,Cwd:w.Cwd,Layout:w.Layout,Role:w.Role,SlotID:w.SlotID}
-	for _,pane:=range w.Panes { window.Panes=append(window.Panes,pane.SessionDTO()) }
+	window := Window{Idx: w.Idx, Name: w.Name, Cwd: w.Cwd, Layout: w.Layout, Role: w.Role, SlotID: w.SlotID}
+	for _, pane := range w.Panes {
+		window.Panes = append(window.Panes, pane.SessionDTO())
+	}
 	return window
 }
 
 func (p PaneSpec) SessionDTO() Pane {
-	return Pane{Idx:p.Idx,Cwd:p.Cwd,Cmd:p.Cmd,CmdPath:p.CmdPath,StartCmd:p.StartCmd,SlotID:p.SlotID}
+	return Pane{Idx: p.Idx, Cwd: p.Cwd, Cmd: p.Cmd, CmdPath: p.CmdPath, StartCmd: p.StartCmd, SlotID: p.SlotID}
 }
 
 // RuntimeBindings is one disposable observation of a recipe's incarnation.

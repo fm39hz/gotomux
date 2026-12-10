@@ -8,14 +8,14 @@
 package toolclass
 
 const (
-	GlyphSearch = ""
+	GlyphSearch     = ""
 	GlyphCaretRight = ""
-	GlyphPin = "󰐃"
-	GlyphEditor = ""
-	GlyphFolder = ""
-	GlyphShell = ""
-	GlyphAgent = ""
-	GlyphGit = ""
+	GlyphPin        = "󰐃"
+	GlyphEditor     = ""
+	GlyphFolder     = ""
+	GlyphShell      = ""
+	GlyphAgent      = ""
+	GlyphGit        = ""
 )
 
 // NerdIcon returns a nerd-font glyph for a tool or role token; empty if unknown.

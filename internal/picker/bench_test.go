@@ -3,31 +3,28 @@ package picker
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
 )
 
+func seedBenchGitRepo(b *testing.B, repo, branch string) {
+	b.Helper()
+	gitDir := filepath.Join(repo, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		b.Fatal(err)
+	}
+	head := fmt.Sprintf("ref: refs/heads/%s\n", branch)
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte(head), 0o644); err != nil {
+		b.Fatal(err)
+	}
+}
+
 func BenchmarkEnrichAllCold(b *testing.B) {
 	dir := b.TempDir()
 	for i := range 20 {
 		repo := filepath.Join(dir, fmt.Sprintf("repo-%d", i))
-		if err := os.MkdirAll(repo, 0755); err != nil {
-			b.Fatal(err)
-		}
-		cmds := [][]string{
-			{"git", "-C", repo, "init", "-b", "main"},
-			{"git", "-C", repo, "commit", "--allow-empty", "-m", "root"},
-			{"git", "-C", repo, "tag", fmt.Sprintf("v0.%d.0", i)},
-			{"git", "-C", repo, "checkout", "-b", "develop"},
-			{"git", "-C", repo, "commit", "--allow-empty", "-m", "wip"},
-		}
-		for _, args := range cmds {
-			if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-				b.Fatalf("%s: %s: %s", args, err, out)
-			}
-		}
+		seedBenchGitRepo(b, repo, "develop")
 	}
 	zoxSrc := &zoxideSource{}
 	bySrc := map[Source][]Item{zoxSrc: {}}
@@ -57,12 +54,7 @@ func BenchmarkEnrichAllWarm(b *testing.B) {
 	dir := b.TempDir()
 	for i := range 20 {
 		repo := filepath.Join(dir, fmt.Sprintf("repo-%d", i))
-		if err := os.MkdirAll(repo, 0755); err != nil {
-			b.Fatal(err)
-		}
-		if out, err := exec.Command("git", "-C", repo, "init", "-b", "main").CombinedOutput(); err != nil {
-			b.Fatalf("git init: %s: %s", err, out)
-		}
+		seedBenchGitRepo(b, repo, "main")
 	}
 	zoxSrc := &zoxideSource{}
 	bySrc := map[Source][]Item{zoxSrc: {}}
