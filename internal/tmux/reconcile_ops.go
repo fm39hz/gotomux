@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/fm39hz/gotomux/internal/model"
+	"github.com/fm39hz/gotomux/internal/toolclass"
 )
 
 // Reconciliation operations reshape a live session without touching the
@@ -15,32 +16,37 @@ import (
 // in it) is untouched. new-window at a concrete index rebuilds a missing
 // window exactly like Load does.
 
-// paneCmd: the full command to recreate a pane.
-//
-// Prefer the frozen absolute executable (CmdPath): panes are spawned by the
-// tmux server under the creating client's environment, where a bare name the
-// user's interactive shell resolves via config-added PATH entries may not
-// exist — the pane dies instantly and the window silently disappears from
-// rebuilt sessions. Arguments from StartCmd are kept verbatim; without a
-// StartCmd, fall back to the detected bare Cmd.
-//
-// A frozen path can dangle (tool upgraded, version-manager shim rotated), so
-// it is honoured only while it still exists; a dangling path falls back to
-// StartCmd/Cmd — the pre-CmdPath behaviour — instead of failing the spawn.
+// paneCmd resolves explicit launch evidence first. Foreground observations
+// may supply a resolved executable only for that same launcher. Without launch
+// evidence, only interactive workspace tools are inferred; batch processes
+// observed under a shell do not become startup commands.
 func paneCmd(p model.Pane) string {
-	if p.CmdPath != "" && fileExists(p.CmdPath) {
-		if p.StartCmd == "" {
-			return p.CmdPath
+	// Explicit launch commands retain their executable and arguments. The
+	// detected foreground executable must not replace a shell/wrapper launcher.
+	if strings.TrimSpace(p.StartCmd) != "" {
+		args := cmdArgs(p.StartCmd)
+		path := replayExecutablePath(p.CmdPath)
+		if len(args) > 0 && toolclass.Base(args[0]) == toolclass.Base(p.Cmd) && path != "" && fileExists(path) {
+			args[0] = path
+			for i := range args {
+				args[i] = strconv.Quote(args[i])
+			}
+			return strings.Join(args, " ")
 		}
-		start := strings.TrimSpace(p.StartCmd)
-		rest := ""
-		if i := strings.IndexAny(start, " \t"); i >= 0 {
-			rest = start[i:]
-		}
-		return strings.TrimSpace(p.CmdPath + rest)
-	}
-	if p.StartCmd != "" {
 		return p.StartCmd
+	}
+	// Legacy snapshots may have captured a transient foreground command without
+	// launch evidence. Treat those as interactive shell panes.
+	if len(cmdArgs(p.Cmd)) > 1 {
+		return p.Cmd
+	}
+	if !inferredReplayTool(p.Cmd) {
+		return ""
+	}
+	p.CmdPath = replayExecutablePath(p.CmdPath)
+
+	if p.CmdPath != "" && fileExists(p.CmdPath) {
+		return p.CmdPath
 	}
 	return p.Cmd
 }
@@ -72,13 +78,23 @@ func windowBodyParts(t, session string, w model.Window) [][]string {
 }
 
 // MoveWindowTo addresses a surviving window by tmux's stable @window-id when
-// available. from is used only for legacy baselines without a runtime binding.
+// available. from is used only when no same-server runtime binding exists.
 func (c *Ctl) MoveWindowTo(ctx context.Context, session, windowID string, from, to int) error {
 	source := windowTarget(session, from)
 	if windowID != "" {
 		source = windowID
+		if strings.HasPrefix(session, "$") {
+			source = session + ":" + windowID
+		}
 	}
-	return tmuxRun(ctx, "move-window", "-s", source, "-t", windowTarget(session, to))
+	return tmuxRun(ctx, "move-window", "-d", "-s", source, "-t", windowTarget(session, to))
+}
+
+func (c *Ctl) LinkWindowTo(ctx context.Context, session, windowID string, idx int) error {
+	if !strings.HasPrefix(windowID, "@") {
+		return fmt.Errorf("link-window requires a tmux window ID")
+	}
+	return tmuxRun(ctx, "link-window", "-d", "-s", windowID, "-t", windowTarget(session, idx))
 }
 
 func (c *Ctl) KillWindowAt(ctx context.Context, session, windowID string, idx int) error {
@@ -102,7 +118,58 @@ func (c *Ctl) NewWindowAt(ctx context.Context, session string, idx int, w model.
 	}
 	parts := [][]string{nw}
 	parts = append(parts, windowBodyParts(t, session, w)...)
-	return c.runChain(ctx, parts...)
+	if err := c.runChain(ctx, parts...); err != nil {
+		return err
+	}
+	if w.SlotID == "" && noPaneSlotIDs(w.Panes) {
+		return nil
+	}
+	windowID, err := tmuxCmd(ctx, "display-message", "-p", "-t", windowTarget(session, idx), "#{window_id}")
+	if err != nil {
+		return fmt.Errorf("observe created window identity: %w", err)
+	}
+	windowID = strings.TrimSpace(windowID)
+	if !strings.HasPrefix(windowID, "@") {
+		return fmt.Errorf("created window at index %d returned invalid ID %q", idx, windowID)
+	}
+	if w.SlotID != "" {
+		if err := c.SetStableID(ctx, IdentityWindow, windowID, w.SlotID); err != nil {
+			return fmt.Errorf("tag created window %s: %w", windowID, err)
+		}
+	}
+	if len(w.Panes) == 0 {
+		return nil
+	}
+	paneRows, err := tmuxCmd(ctx, "list-panes", "-t", windowID, "-F", "#{pane_id}")
+	if err != nil {
+		return fmt.Errorf("observe created pane identities: %w", err)
+	}
+	paneIDs := strings.Split(paneRows, "\n")
+	if len(paneIDs) != len(w.Panes) {
+		return fmt.Errorf("created window %s has %d panes; expected %d", windowID, len(paneIDs), len(w.Panes))
+	}
+	for i, pane := range w.Panes {
+		if pane.SlotID == "" {
+			continue
+		}
+		paneID := strings.TrimSpace(paneIDs[i])
+		if !strings.HasPrefix(paneID, "%") {
+			return fmt.Errorf("created pane %d returned invalid ID %q", i, paneID)
+		}
+		if err := c.SetStableID(ctx, IdentityPane, paneID, pane.SlotID); err != nil {
+			return fmt.Errorf("tag created pane %s: %w", paneID, err)
+		}
+	}
+	return nil
+}
+
+func noPaneSlotIDs(panes []model.Pane) bool {
+	for _, pane := range panes {
+		if pane.SlotID != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Ctl) AddPaneToWindow(ctx context.Context, session, windowID string, idx int, p model.Pane) error {

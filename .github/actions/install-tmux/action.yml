@@ -1,0 +1,55 @@
+name: Install tmux
+description: Install tmux 3.6a+ (with actions/cache) and optional zoxide for CI jobs
+
+inputs:
+  tmux-version:
+    description: tmux release version to build and cache
+    required: false
+    default: '3.8a'
+  install-zoxide:
+    description: Best-effort install zoxide alongside tmux
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Cache tmux binary
+      id: cache-tmux
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/tmux
+        key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tmux-version }}
+
+    - name: Install runtime deps and build tmux if cache missed
+      shell: bash
+      env:
+        TMUX_VERSION: ${{ inputs.tmux-version }}
+        CACHE_HIT: ${{ steps.cache-tmux.outputs.cache-hit }}
+        INSTALL_ZOXIDE: ${{ inputs.install-zoxide }}
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+
+        if [ "$CACHE_HIT" != 'true' ]; then
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison pkg-config libevent-dev libncurses-dev curl ca-certificates
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz" \
+            | tar -xz -C "$tmp"
+          cd "$tmp/tmux-${TMUX_VERSION}"
+          ./configure --prefix="$HOME/.local/tmux"
+          make -j"$(nproc)"
+          make install
+        else
+          # Ensure shared runtime libraries exist even when restoring a cached build.
+          sudo apt-get install -y --no-install-recommends libevent-dev libncurses-dev
+        fi
+
+        if [ "$INSTALL_ZOXIDE" = 'true' ]; then
+          sudo apt-get install -y --no-install-recommends zoxide || echo "zoxide unavailable; those paths no-op"
+        fi
+
+        echo "$HOME/.local/tmux/bin" >> "$GITHUB_PATH"
+        "$HOME/.local/tmux/bin/tmux" -V

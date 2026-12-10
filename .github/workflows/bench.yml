@@ -14,6 +14,10 @@ on: [pull_request]
 permissions:
   contents: read
 
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   bench:
     runs-on: ubuntu-latest
@@ -32,38 +36,47 @@ jobs:
           go-version-file: go.mod
 
       # Several benchmarks fork tmux (and tolerate missing sessions); without
-      # the binary they die instead of skipping. zoxide is optional runtime —
-      # installed best-effort so zoxide-backed paths are exercised.
-      - name: install tmux, zoxide, benchstat
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          sudo apt-get install -y zoxide || echo "zoxide unavailable; those paths no-op"
-          go install golang.org/x/perf/cmd/benchstat@latest
+      # tmux 3.6+ they die or drift from the supported runtime. zoxide is
+      # optional runtime — installed best-effort so zoxide-backed paths run.
+      - name: install tmux 3.8a and zoxide
+        uses: ./.github/actions/install-tmux
+
+      - name: install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
 
       - name: resolve merge-base
         id: base
         run: |
+          set -euo pipefail
           git fetch --no-tags origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
           sha="$(git merge-base HEAD "origin/${{ github.base_ref }}")"
           echo "merging ${{ github.base_ref }} at $sha" >&2
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: benchmark head
-        run: >
-          go test ./internal/picker/ -bench=. -benchmem -run='^$'
-          -count=6 -benchtime=100ms > head.txt
+        run: |
+          set -euo pipefail
+          go test ./internal/picker/ -bench=. -benchmem -run='^$' -count=6 -benchtime=100ms | tee head.txt
 
       # Base runs in a worktree pinned to the merge-base so both sides measure
-      # the same commit GitHub would merge into.
+      # the same commit GitHub would merge into. Provide fallback git author
+      # env vars so older merge-base commits that invoke `git commit` in bench
+      # setup still succeed on clean CI runners.
       - name: benchmark base (merge-base)
+        env:
+          GIT_AUTHOR_NAME: gotomux-bench
+          GIT_AUTHOR_EMAIL: bench@gotomux.local
+          GIT_COMMITTER_NAME: gotomux-bench
+          GIT_COMMITTER_EMAIL: bench@gotomux.local
         run: |
+          set -euo pipefail
           git worktree add "$RUNNER_TEMP/base" "${{ steps.base.outputs.sha }}"
           cd "$RUNNER_TEMP/base"
-          go test ./internal/picker/ -bench=. -benchmem -run='^$' -count=6 -benchtime=100ms > "$GITHUB_WORKSPACE/base.txt"
+          go test ./internal/picker/ -bench=. -benchmem -run='^$' -count=6 -benchtime=100ms | tee "$GITHUB_WORKSPACE/base.txt"
 
       - name: compare (informational)
         run: |
+          set -euo pipefail
           benchstat base.txt head.txt | tee bench-report.txt
           {
             echo '## Benchmark comparison (merge-base vs head)'
@@ -82,6 +95,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           {
             echo '### Bench comparison (informational)'
             echo ''
@@ -102,16 +116,14 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: install tmux (+zoxide best-effort)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          sudo apt-get install -y zoxide || echo "zoxide unavailable; those paths no-op"
+      - name: install tmux 3.8a and zoxide
+        uses: ./.github/actions/install-tmux
 
       - name: startup breakdown
         env:
           STARTUP_BENCH: '1'
         run: |
+          set -euo pipefail
           go test ./internal/picker/ -run TestStartupBreakdown -v -count=1 | tee startup.txt
           {
             echo '## Startup breakdown'

@@ -22,6 +22,7 @@ import (
 	"github.com/fm39hz/gotomux/internal/config"
 	"github.com/fm39hz/gotomux/internal/daemon"
 	"github.com/fm39hz/gotomux/internal/event"
+	"github.com/fm39hz/gotomux/internal/model"
 	"github.com/fm39hz/gotomux/internal/picker"
 	"github.com/fm39hz/gotomux/internal/project"
 	"github.com/fm39hz/gotomux/internal/store"
@@ -73,12 +74,12 @@ func main() {
 			}
 			return
 		case "-r", "--reconcile":
-			name, hard, force, err := parseReconcileArgs(os.Args[2:])
+			opts, err := parseReconcileArgs(os.Args[2:])
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
-			if err := reconcileCLI(cfg, name, hard, force); err != nil && !errors.Is(err, errCancel) {
+			if err := reconcileCLI(cfg, opts); err != nil && !errors.Is(err, errCancel) {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
@@ -239,6 +240,7 @@ func runPickerIPC(cfg *config.Config, conn net.Conn) error {
 	env := picker.Context{Pairs: resp.Pairs, Transitions: resp.Transitions, Usage: resp.Usage, Now: time.Now().Unix()}
 	if cur, ok := tmux.FindByID(resp.Sessions, tmux.CurrentSessionID()); ok {
 		env.Session, env.Path = cur.Name, cur.Path
+		env.Identity = model.EntityIdentity{LogicalID: cur.LogicalID, ServerKey: cur.ServerKey, RuntimeID: cur.ID, ProjectPath: cur.Path}
 	}
 
 	seed := picker.Seed{
@@ -279,28 +281,20 @@ func runPickerIPC(cfg *config.Config, conn net.Conn) error {
 	}
 	it := res.Item
 
-	// Record telemetry before connecting — outside tmux, Connect replaces this
-	// process with the interactive client.
-	// Prefer the daemon (it owns the store), but fall back to writing locally if
-	// the ack does not come back, so a daemon that dies mid-session cannot
-	// silently stop frecency from updating.
-	if !recordOpenViaDaemon(enc, dec, it.Name) {
-		recordOpen(st.get(), it.Name, liveNames(resp.Sessions))
-	}
-
-	ctx := context.Background()
 	switch it.Kind {
 	case picker.KindActive:
 		// No store needed: attaching to a live session touches nothing on disk.
-		return ctl.Connect(ctx, it.Name, "")
+		err := connectSelectedLive(ctl, it)
+		reportConnectResultViaDaemon(enc, dec, it, err)
+		return err
 	case picker.KindPreset:
-		p, e := st.get().Get(it.Name)
-		if e != nil {
-			return e
-		}
-		return template.ConnectPreset(ctl, st.get(), p)
+		err := connectStoredRecipe(ctl, st.get(), it)
+		reportConnectResultViaDaemon(enc, dec, it, err)
+		return err
 	default:
-		return template.ConnectProject(ctl, st.get(), it.Name, it.Path)
+		err := template.ConnectProject(ctl, st.get(), it.Name, it.Path)
+		reportConnectResultViaDaemon(enc, dec, it, err)
+		return err
 	}
 }
 
@@ -338,18 +332,20 @@ func (h *storeHandle) close() {
 
 // recordOpenViaDaemon asks the daemon to record the open. Reports whether it
 // acknowledged; a false return means the caller must record locally.
-func recordOpenViaDaemon(enc *json.Encoder, dec *json.Decoder, name string) bool {
-	if name == "" {
-		return false
+func reportConnectResultViaDaemon(enc *json.Encoder, dec *json.Decoder, item picker.Item, connectErr error) {
+	if item.RuntimeID == "" || item.ServerKey == "" {
+		return
 	}
-	if enc.Encode(daemon.Request{Cmd: "connect", Name: name}) != nil {
-		return false
+	request := daemon.Request{Cmd: "connect-result", Name: item.Name, RuntimeID: item.RuntimeID, ServerKey: item.ServerKey, Outcome: "succeeded"}
+	if connectErr != nil {
+		request.Outcome = "failed"
+		request.Error = connectErr.Error()
+	}
+	if enc.Encode(request) != nil {
+		return
 	}
 	var ack daemon.Response
-	if decodeWithTimeout(dec, &ack) != nil {
-		return false
-	}
-	return ack.OK
+	_ = decodeWithTimeout(dec, &ack)
 }
 
 // usablePayload decides whether a daemon response may be trusted instead of
@@ -362,6 +358,13 @@ func recordOpenViaDaemon(enc *json.Encoder, dec *json.Decoder, name string) bool
 func usablePayload(cfg *config.Config, resp daemon.Response) bool {
 	if !resp.OK || !resp.Ready {
 		return false
+	}
+	// An older daemon may serve display rows without targetable runtime
+	// metadata. Reject that payload before painting and use standalone data.
+	for _, session := range resp.Sessions {
+		if session.ID == "" || session.ServerKey == "" {
+			return false
+		}
 	}
 	maxAge := 30 * time.Second
 	if cfg != nil && cfg.PollInterval > 0 {
@@ -485,26 +488,50 @@ func profileRun(cfg *config.Config) error {
 }
 
 func connectItem(ctl tmux.Connector, st store.Storer, res picker.Result) error {
-	ctx := context.Background()
 	it := res.Item
-	recordOpen(st, it.Name, res.Live)
+	var err error
 	switch it.Kind {
 	case picker.KindCreate, picker.KindZoxide:
-		return template.ConnectProject(ctl, st, it.Name, it.Path)
+		err = template.ConnectProject(ctl, st, it.Name, it.Path)
 	case picker.KindActive:
-		return ctl.Connect(ctx, it.Name, "")
+		err = connectSelectedLive(ctl, it)
 	case picker.KindPreset:
 		if st == nil {
 			return fmt.Errorf("connect preset: nil store")
 		}
-		p, e := st.Get(it.Name)
-		if e != nil {
-			return e
-		}
-		return template.ConnectPreset(ctl, st, p)
+		err = connectStoredRecipe(ctl, st, it)
 	default:
 		return fmt.Errorf("unknown kind %v", it.Kind)
 	}
+	if err == nil {
+		recordOpen(st, it.Name, res.Live)
+	}
+	return err
+}
+
+func connectStoredRecipe(ctl tmux.Connector, st store.Storer, selected picker.Item) error {
+	if st == nil {
+		return fmt.Errorf("connect preset: nil store")
+	}
+	recipe, err := st.GetRecipe(selected.Name)
+	if err != nil {
+		return err
+	}
+	if selected.Identity.LogicalID != recipe.LogicalID {
+		return fmt.Errorf("preset %q identity changed since selection; refresh the picker", selected.Name)
+	}
+	return template.ConnectRecipe(ctl, st, recipe)
+}
+
+func connectSelectedLive(ctl tmux.Connector, item picker.Item) error {
+	if item.RuntimeID == "" || item.ServerKey == "" {
+		return fmt.Errorf("live session %q has no observed runtime identity; refresh the picker", item.Name)
+	}
+	connector, ok := ctl.(tmux.ObservedConnector)
+	if !ok {
+		return fmt.Errorf("tmux adapter cannot connect by observed session identity")
+	}
+	return connector.ConnectObserved(context.Background(), item.RuntimeID, item.ServerKey)
 }
 
 // recordOpen bumps frecency and co-occurrence for a session about to be opened.
@@ -605,7 +632,13 @@ func freezeCLI(cfg *config.Config, name string) error {
 // reconcileCLI brings a session toward its recorded baseline layout.
 // Deliberately standalone: reconciliation is a rare, interactive action, not
 // a hot path.
-func reconcileCLI(cfg *config.Config, name string, hard, force bool) error {
+type reconcileCLIOptions struct {
+	Name  string
+	Hard  bool
+	Force bool
+}
+
+func reconcileCLI(cfg *config.Config, opts reconcileCLIOptions) error {
 	ctl, err := tmux.New()
 	if err != nil {
 		return fmt.Errorf("tmux: %w", err)
@@ -615,17 +648,17 @@ func reconcileCLI(cfg *config.Config, name string, hard, force bool) error {
 		return fmt.Errorf("store: %w", err)
 	}
 	defer st.Close()
-	if name == "" {
-		name = ctl.CurrentSession(context.Background())
+	if opts.Name == "" {
+		opts.Name = ctl.CurrentSession(context.Background())
 	}
-	if name == "" {
+	if opts.Name == "" {
 		return fmt.Errorf("no active session: run gotomux -r/--reconcile inside tmux or pass a session name")
 	}
-	if hard && !force && !confirmHardReconcile(name) {
+	if opts.Hard && !opts.Force && !confirmHardReconcile(opts.Name) {
 		return errCancel
 	}
 	stop := picker.HoldInterrupt()
-	report, err := template.ReconcileSession(context.Background(), ctl, st, name, hard)
+	report, err := template.ReconcileSession(context.Background(), ctl, st, opts.Name, opts.Hard)
 	stop()
 	if err != nil {
 		return err
@@ -636,27 +669,28 @@ func reconcileCLI(cfg *config.Config, name string, hard, force bool) error {
 	return nil
 }
 
-func parseReconcileArgs(args []string) (name string, hard, force bool, err error) {
+func parseReconcileArgs(args []string) (reconcileCLIOptions, error) {
+	var opts reconcileCLIOptions
 	for _, arg := range args {
 		switch arg {
 		case "--hard":
-			hard = true
+			opts.Hard = true
 		case "--force":
-			force = true
+			opts.Force = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return "", false, false, fmt.Errorf("unknown reconcile option %q", arg)
+				return reconcileCLIOptions{}, fmt.Errorf("unknown reconcile option %q", arg)
 			}
-			if name != "" {
-				return "", false, false, fmt.Errorf("reconcile accepts one session name")
+			if opts.Name != "" {
+				return reconcileCLIOptions{}, fmt.Errorf("reconcile accepts one session name")
 			}
-			name = arg
+			opts.Name = arg
 		}
 	}
-	if force && !hard {
-		return "", false, false, fmt.Errorf("--force requires --hard")
+	if opts.Force && !opts.Hard {
+		return reconcileCLIOptions{}, fmt.Errorf("--force requires --hard")
 	}
-	return name, hard, force, nil
+	return opts, nil
 }
 
 func confirmHardReconcile(name string) bool {

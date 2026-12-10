@@ -23,7 +23,13 @@ jobs:
           go-version-file: go.mod
 
       - name: Test (fast gate)
-        run: go vet ./... && go test ./... -count=1 -short
+        env:
+          GOTOMUX_MIGRATION_BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          make vet
+          make migrations-check
+          go test ./... -count=1 -short -race
 
       - name: Record tag before release
         run: echo "TAG_BEFORE=$(git tag --list 'v*' --sort=-v:refname | head -1)" >> "$GITHUB_ENV"
