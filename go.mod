@@ -12,7 +12,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/epilande/go-devicons v0.0.0-20250505162540-0661cab71a28
 	github.com/gofrs/flock v0.13.0
-	github.com/junegunn/fzf v0.74.1
+	github.com/junegunn/fzf v0.74.5
 	github.com/pressly/goose/v3 v3.30.0
 	github.com/richardwooding/projectdetect v0.7.0
 	github.com/shirou/gopsutil/v4 v4.26.6
