@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents when working with code in this repository.
 
 ## What this is
 
@@ -30,7 +30,7 @@ go test ./... -count=1 -short      # what CI runs
 
 Test gating (matters when a test "doesn't run"):
 
-- `-short` skips live-tmux tests in `internal/tmux/load_test.go`, `internal/tmux/control_test.go` and `internal/daemon/daemon_test.go`. The `unit` CI job passes `-short`; the `integration` job installs tmux and runs everything. Locally, run without `-short` to exercise real `new-session`/`split-window` and the control-mode transport.
+- `-short` skips live-tmux tests in `internal/tmux/load_test.go`, `internal/tmux/control_test.go` and `internal/daemon/daemon_test.go`. The `unit` CI job runs `gofmt`, `make vet`, `make sqlc-check`, `make migrations-check`, `make build-all`, `govulncheck`, and `go test ./... -count=1 -short -race`; the `integration` job installs `tmux 3.8a` (via `.github/actions/install-tmux`) and runs `go test ./... -count=1 -race`. Locally, run without `-short` to exercise real `new-session`/`split-window` and the control-mode transport.
 - Env-gated, off by default: `MIGRATE_USER=1` (`template/migrate_user_test.go`), `RECONCILE_USER=1` (`template/reconcile_test.go`) — these touch the *real* `~/.config/gotomux/shapes`. `STARTUP_BENCH=1` (`picker/startup_bench_test.go`).
 
 **Any test that touches tmux must go through `tmuxtest.Isolate` (`internal/tmuxtest`). Never set `TMUX_TMPDIR` by hand and never call `kill-server` in a test.** Setting `TMUX_TMPDIR` is not sufficient isolation: if the directory does not exist, tmux **silently ignores it**, `start-server` still returns 0, and the test operates on the developer's default socket — so the cleanup `kill-server` destroys their live sessions with no error anywhere. This is not hypothetical; it happened while building the control-mode transport. `Isolate` creates the directory, then *proves* isolation by checking `#{socket_path}` is inside it, and registers teardown only after that check passes. Verified discriminator: with the dir present the socket is `$TMUX_TMPDIR/tmux-<uid>/default`; with it absent the socket is `/tmp/tmux-<uid>/default`.
@@ -73,8 +73,6 @@ internal/
 - **No daemon** → `runPickerStandalone`: three goroutines in parallel (tmux ctl, store open, project root walk), then `picker.RunPicker`.
 
 **Both paths must stay behaviorally identical.** Any new picker input needs a standalone source *and* a daemon cache field + `daemon.Response` field. IPC failures (bad response, 2s decode timeout) silently fall back to standalone — never make IPC a hard dependency.
-
-Note: README documents the socket as `gotomuxd.sock`; the code uses `gotomux.sock` (`internal/daemon/daemon.go`, `handler.go`, `main.go`). The code is the truth.
 
 ### Daemon
 
@@ -136,7 +134,6 @@ Documented in the header comment of `internal/template/edit.go` (`Format`/`Parse
 ### Picker sources & ranking
 
 `Source` = `Snapshot()` (paint) + `Refresh()` (background `tea.Cmd`) + `FlattenFilter(query)` (per-source cap / hide-when-typing). Order is create → tmux → preset → zoxide. Dedup uses normalized path, falling back to name only when path is absent; Active → Preset → Create → Zoxide priority selects one row for the same project, while same-name projects at different paths remain separately selectable. Item IDs include name and normalized path. Create hides itself once a query is typed; zoxide caps at `ZoxideCap` (40) only when the query is empty.
-Source has Snapshot for painting, Refresh for background updates, and FlattenFilter for per-source caps/hide rules. Order is create, tmux, preset, zoxide. Dedup by normalized project path; use name only when path is absent. For one path prefer Active, then Preset, Create, Zoxide. A same-name project at another path stays selectable. Item IDs include name and normalized path. Create hides itself after typing; zoxide is capped at ZoxideCap (40) when the query is empty.
 #### Cold start — where the time actually goes (measured, do not re-derive)
 
 Measured with `hyperfine` on ~300 zoxide entries. `gotomux -p` profiles the **standalone** path only; it never consults the daemon.
@@ -193,6 +190,6 @@ There are no `GOTOMUX_*` settings variables anymore. Genuinely env-only: `XDG_DA
 
 ## External deps
 
-`charm.land/bubbletea/v2` + `bubbles/v2` + `lipgloss` (TUI), `junegunn/fzf/src/algo` (fuzzy core, needs `algo.Init` in `main`), `modernc.org/sqlite`, `pressly/goose/v3` (migrations), sqlc generated queries, `zigai/gotmux` v0.5.2 (tmux executor/control/attach, requires tmux 3.6+), `google/uuid` (UUIDs), `go-shellwords` (launch command argv), `gofrs/flock` (session mutation guard), `shirou/gopsutil/v4` + `/proc` (freeze cmd detection, Linux), `richardwooding/projectdetect`, `epilande/go-devicons`, `BurntSushi/toml` (config file). Runtime: `tmux` 3.6+ required, `zoxide` optional.
+`charm.land/bubbletea/v2` + `bubbles/v2` + `lipgloss` (TUI), `junegunn/fzf/src/algo` (fuzzy core, needs `algo.Init` in `main`), `modernc.org/sqlite`, `pressly/goose/v3` (migrations), sqlc generated queries, `zigai/gotmux` v0.5.2 (tmux executor/control/attach), `google/uuid` (UUIDs), `go-shellwords` (launch command argv), `gofrs/flock` (session mutation guard), `shirou/gopsutil/v4` (freeze cmd detection), `richardwooding/projectdetect`, `epilande/go-devicons`, `BurntSushi/toml` (config file). Runtime: `tmux` 3.8+ required, `zoxide` optional.
 
-Tmux access is centralized in `internal/tmux/executor.go` and `internal/tmux/control.go` using pinned gotmux. The daemon attaches only to the hidden session and never starts the server. `internal/tmuxlayout` remains application-owned because the available library does not preserve gotomux's stable pane-slot layout contract. The product requires tmux 3.6 or newer.
+Tmux access is centralized in `internal/tmux/executor.go` and `internal/tmux/control.go` using pinned gotmux. The daemon attaches only to the hidden session and never starts the server. `internal/tmuxlayout` remains application-owned because the available library does not preserve gotomux's stable pane-slot layout contract (JSON layout slot binding requires tmux 3.8+). The product requires tmux 3.8 or newer.

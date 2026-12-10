@@ -50,10 +50,13 @@ jobs:
       - name: build CLI and daemon
         run: make build-all
 
+      - name: vulnerability check (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
       - name: test (-short, -race)
         run: go test ./... -count=1 -short -race
 
-  # Full suite exercising live tmux (3.6+), control-mode transport, reconcile,
+  # Full suite exercising live tmux (3.8+), control-mode transport, reconcile,
   # and the daemon. Safe in CI because tmuxtest.Isolate points tmux at a private
   # socket directory and refuses to proceed unless it proves socket isolation.
   integration:

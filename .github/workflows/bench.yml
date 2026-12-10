@@ -36,7 +36,7 @@ jobs:
           go-version-file: go.mod
 
       # Several benchmarks fork tmux (and tolerate missing sessions); without
-      # tmux 3.6+ they die or drift from the supported runtime. zoxide is
+      # tmux 3.8+ they die or drift from the supported runtime. zoxide is
       # optional runtime — installed best-effort so zoxide-backed paths run.
       - name: install tmux 3.8a and zoxide
         uses: ./.github/actions/install-tmux

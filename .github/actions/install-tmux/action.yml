@@ -1,5 +1,5 @@
 name: Install tmux
-description: Install tmux 3.6a+ (with actions/cache) and optional zoxide for CI jobs
+description: Install tmux 3.8a+ (with actions/cache) and optional zoxide for CI jobs
 
 inputs:
   tmux-version:

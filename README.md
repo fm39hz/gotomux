@@ -33,7 +33,13 @@ One keystroke opens a unified fuzzy picker across all your workspaces:
 
 ## Installation
 
-**Prerequisites:** `tmux` (required), `zoxide` (optional), Nerd Font (optional, or set `icons = "ascii"`).
+**Supported platform:** Linux (`x86_64`, tested in CI).
+
+**Prerequisites:**
+
+- `tmux` **3.8+** (required)
+- `zoxide` (optional, for directory-history jumping)
+- Nerd Font (optional, or set `icons = "ascii"` in `config.toml`)
 
 ### Arch Linux (AUR)
 
@@ -44,14 +50,13 @@ paru -S gotomux
 systemctl --user enable --now gotomuxd
 ```
 
-### Go Install (Any platform)
+### Prebuilt Binaries (Linux `x86_64`)
 
-```bash
-go install github.com/fm39hz/gotomux@latest
-go install github.com/fm39hz/gotomux/cmd/gotomuxd@latest
-```
+Download `gotomux` (and optionally `gotomuxd`) from the [latest GitHub Release](https://github.com/fm39hz/gotomux/releases/latest), make them executable, and place them on your `PATH` (for example `~/.local/bin/`).
 
 ### Build from Source
+
+Requires the Go version specified in [go.mod](go.mod).
 
 ```bash
 git clone https://github.com/fm39hz/gotomux.git && cd gotomux
@@ -137,7 +142,7 @@ Flags:
 | :--- | :--- |
 | **Active** | Attach or switch directly to the live session |
 | **Preset** | Load preset topology and commands if not running, then attach |
-| **Create / Zoxide** | Live? Attach · Preset exists? Load · Otherwise: bake **sticky shape** into project root |
+| **Create / Zoxide** | Live session at the same project root? Attach · Otherwise: bake **sticky shape** into project root |
 
 ---
 
@@ -242,10 +247,19 @@ prewarm   = "auto"       # page-cache prewarm: auto | on | off
 ```bash
 make build       # build gotomux binary
 make build-all   # build gotomux + gotomuxd
-make test        # run tests (add -short for CI style)
-make fmt vet     # format and check code
+make test        # run full unit + live-tmux integration tests (add -short for unit only)
+make fmt vet     # format and run go vet + tree guards
+make db-check    # verify sqlc generated code and Goose migration integrity
 make pkg         # build Arch package
 ```
+
+### Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+- Run `make fmt vet db-check` and `go test ./... -count=1 -race` (requires `tmux` 3.8+ for full integration tests).
+- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat(scope): ...`, `fix(scope): ...`, `refactor(scope): ...`, `docs(scope): ...`) — releases are automated via `semantic-release`.
+- Never touch a live tmux server or real user store in tests; use `tmuxtest.Isolate` and `isolatedStore`.
 
 ### Roadmap
 
@@ -260,8 +274,10 @@ make pkg         # build Arch package
 ## Built With
 
 - [Bubble Tea](https://github.com/charmbracelet/bubbletea) & [Lip Gloss](https://github.com/charmbracelet/lipgloss): TUI framework and styling
+- [gotmux](https://github.com/zigai/gotmux): Tmux command executor and control-mode transport
 - [fzf](https://github.com/junegunn/fzf): Fuzzy matching core algorithm
 - [modernc.org/sqlite](https://gitlab.com/cznic/sqlite): Pure Go SQLite engine
+- [Goose](https://github.com/pressly/goose) & [sqlc](https://sqlc.dev): Versioned SQLite migrations and typed queries
 - [projectdetect](https://github.com/richardwooding/projectdetect): Project root marker detection
 - [go-devicons](https://github.com/epilande/go-devicons): Nerd font devicons
 - [gopsutil](https://github.com/shirou/gopsutil): Process detection for freezing sessions

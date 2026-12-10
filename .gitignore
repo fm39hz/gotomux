@@ -17,6 +17,13 @@
 # documentation
 # docs/
 
+# AI agent local files
+.agents/
+.claude/
+.codex/
+.superpowers/
+.codegraph/
+
 # arch packaging artifacts
 /pkg/
 /src/
