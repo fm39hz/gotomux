@@ -5,7 +5,7 @@ inputs:
   tmux-version:
     description: tmux release version to build and cache
     required: false
-    default: '3.6a'
+    default: '3.8a'
   install-zoxide:
     description: Best-effort install zoxide alongside tmux
     required: false

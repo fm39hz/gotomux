@@ -65,7 +65,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: install tmux 3.6a and zoxide
+      - name: install tmux 3.8a and zoxide
         uses: ./.github/actions/install-tmux
 
       - name: test (full, race detector)

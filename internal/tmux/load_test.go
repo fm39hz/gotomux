@@ -14,11 +14,25 @@ import (
 	"github.com/fm39hz/gotomux/internal/tmuxtest"
 )
 
+func stubTestBinaries(t *testing.T, names ...string) {
+	t.Helper()
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nsleep 30\n"
+	for _, name := range names {
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // mirrors tmuxp/dotnet-grimoire-net.json:
 //
 //	w0 editor: 1 pane nvim @ root
 //	w1 test:   2 panes shell @ root and root/test
 func TestLoadGrimoireShape(t *testing.T) {
+	stubTestBinaries(t, "nvim")
 	tmp := tmuxtest.Isolate(t)
 	ctl, err := New()
 	if err != nil {
@@ -124,6 +138,7 @@ func TestLoadGrimoireShape(t *testing.T) {
 
 // mirrors tmuxp/kho-cong.json shape
 func TestLoadKhoCongShape(t *testing.T) {
+	stubTestBinaries(t, "nvim", "yazi")
 	tmp := tmuxtest.Isolate(t)
 	ctl, err := New()
 	if err != nil {
