@@ -362,20 +362,27 @@ func TestListLiveReportsActiveCommandForEverySession(t *testing.T) {
 			t.Fatalf("new-session %s: %v %s", name, err, out)
 		}
 	}
-	live, err := ctl.ListLive(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := 0
-	for _, s := range live {
-		if s.Name == "tp-busy-a" || s.Name == "tp-busy-b" {
-			seen++
-			if s.ActiveCmd != "sleep" {
-				t.Errorf("%s: ActiveCmd %q, want sleep", s.Name, s.ActiveCmd)
+	// Right after new-session a pane briefly reports the forked "tmux" before
+	// it execs the command, so wait for both to settle.
+	var live []LiveSession
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		live, err = ctl.ListLive(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		busy := 0
+		for _, s := range live {
+			if (s.Name == "tp-busy-a" || s.Name == "tp-busy-b") && s.ActiveCmd == "sleep" {
+				busy++
 			}
 		}
-	}
-	if seen != 2 {
-		t.Fatalf("sessions listed: %+v", live)
+		if busy == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ActiveCmd not reported for every session: %+v", live)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
