@@ -310,7 +310,7 @@ func (d *Daemon) ensureSocket() {
 // combined parse is unaffected.
 var (
 	listSessCmd  = []string{"list-sessions", "-F", tmux.ListSessFmt}
-	listPanesCmd = []string{"list-panes", "-s", "-F", tmux.ListPanesFmt}
+	listPanesCmd = []string{"list-panes", "-a", "-F", tmux.ListPanesFmt}
 )
 
 // listLiveViaControl returns live sessions, or nil when tmux could not be read.
