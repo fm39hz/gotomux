@@ -37,11 +37,15 @@ func SetProcCacheTTL(d time.Duration) {
 
 // loadProcIndex: one process table snapshot via gopsutil (no ps/fork).
 // Cached for proc_cache_ttl (default 2s) — pane commands rarely change mid-freeze.
-func loadProcIndex() *procIndex {
+func loadProcIndex() *procIndex { return procIndexSnapshot(false) }
+
+// procIndexSnapshot returns the cached snapshot, or a fresh one when it has
+// expired or fresh is set.
+func procIndexSnapshot(fresh bool) *procIndex {
 	procIdxMu.Lock()
 	defer procIdxMu.Unlock()
 
-	if procIdxCache != nil && time.Since(procIdxCachedAt) < procIdxTTL {
+	if !fresh && procIdxCache != nil && time.Since(procIdxCachedAt) < procIdxTTL {
 		return procIdxCache
 	}
 	idx := &procIndex{
@@ -232,4 +236,27 @@ func (p *procIndex) findTool(rootPID int32, maxDepth int) (string, int32) {
 		}
 	}
 	return fallback, fallbackPID
+}
+
+// PaneTool names the tool a live pane runs in its foreground, or "" for a
+// shell. It reads the process table only for an interpreter pane whose start
+// command does not name the script, so a poll stays cheap.
+func PaneTool(currentCmd, startCmd string, pid int32) string {
+	cur := toolclass.Intent(currentCmd)
+	if cur == "" {
+		return ""
+	}
+	if !toolclass.IsInterpreter(cur) {
+		return cur
+	}
+	if tool := scriptBehind(startCmd, 0, nil); tool != "" {
+		return tool
+	}
+	tool := detectPaneCmd(currentCmd, startCmd, pid, loadProcIndex())
+	if toolclass.IsInterpreter(tool) {
+		// The cached snapshot may predate the process: a script typed a
+		// moment ago is not in it yet. One fresh read settles it.
+		tool = detectPaneCmd(currentCmd, startCmd, pid, procIndexSnapshot(true))
+	}
+	return tool
 }

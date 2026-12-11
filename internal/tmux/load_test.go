@@ -12,6 +12,7 @@ import (
 
 	"github.com/fm39hz/gotomux/internal/model"
 	"github.com/fm39hz/gotomux/internal/tmuxtest"
+	"github.com/fm39hz/gotomux/internal/toolclass"
 )
 
 func stubTestBinaries(t *testing.T, names ...string) {
@@ -382,6 +383,51 @@ func TestListLiveReportsActiveCommandForEverySession(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ActiveCmd not reported for every session: %+v", live)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// End to end: a script started from a shell shows up to tmux as its
+// interpreter. PaneTool must name the script, as it does for `node .../pi`.
+func TestPaneToolNamesScriptTypedInShell(t *testing.T) {
+	tmuxtest.Isolate(t)
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not installed")
+	}
+	script := filepath.Join(t.TempDir(), "myagent.py")
+	if err := os.WriteFile(script, []byte("import time\ntime.sleep(300)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("tmux", "new-session", "-d", "-s", "tp-script", "sh").CombinedOutput(); err != nil {
+		t.Fatalf("new-session: %v %s", err, out)
+	}
+	if out, err := exec.Command("tmux", "send-keys", "-t", "=tp-script:", py+" "+script, "Enter").CombinedOutput(); err != nil {
+		t.Fatalf("send-keys: %v %s", err, out)
+	}
+	ctl, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		live, err := ctl.ListLive(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range live {
+			for _, p := range s.Panes {
+				if s.Name == "tp-script" && toolclass.IsInterpreter(p.Cmd) {
+					if got := PaneTool(p.Cmd, p.Start, p.PID); got != "myagent" {
+						t.Fatalf("PaneTool(%q, %q, %d) = %q, want myagent", p.Cmd, p.Start, p.PID, got)
+					}
+					return
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("interpreter pane never appeared: %+v", live)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

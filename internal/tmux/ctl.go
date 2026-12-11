@@ -84,7 +84,7 @@ func New() (*Ctl, error) {
 
 const (
 	ListSessFmt  = "S\t#{session_id}\t#{session_name}\t#{session_windows}\t#{session_path}\t#{session_last_attached}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{socket_path}\t#{pid}\t#{start_time}\t#{@gotomux_session_id_v1}"
-	ListPanesFmt = "P\t#{session_name}\t#{pane_current_command}\t#{?pane_active,1,0}\t#{?pane_dead,1,0}"
+	ListPanesFmt = "P\t#{session_name}\t#{pane_current_command}\t#{?pane_active,1,0}\t#{?pane_dead,1,0}\t#{pane_pid}\t#{pane_start_command}"
 )
 
 type LiveSession struct {
@@ -106,6 +106,17 @@ type LiveSession struct {
 	Created       int64  `json:"created,omitempty"`
 	Attached      int    `json:"attached,omitempty"`
 	ActiveCmd     string `json:"active_cmd,omitempty"`
+	// Panes is the per-pane detail the daemon learns tool use from. It stays
+	// out of the IPC payload: clients never need it.
+	Panes []LivePane `json:"-"`
+}
+
+// LivePane is one live pane as listed by ListPanesFmt.
+type LivePane struct {
+	Cmd   string // pane_current_command
+	Start string // pane_start_command
+	PID   int32  // pane_pid, the pane's leader process
+	Dead  bool
 }
 
 // SessionIDFromEnv extracts the current session id from a $TMUX value, or "" when
@@ -199,6 +210,8 @@ func ParseLiveOutput(out string) []LiveSession {
 	type livePane struct {
 		sname  string
 		cmd    string
+		start  string
+		pid    int32
 		active bool
 		dead   bool
 	}
@@ -249,9 +262,17 @@ func ParseLiveOutput(out string) []LiveSession {
 			if len(fields) < 4 {
 				continue
 			}
-			panes[fields[0]] = append(panes[fields[0]], livePane{
-				cmd: fields[1], active: fields[2] == "1", dead: fields[3] == "1",
-			})
+			lp := livePane{cmd: fields[1], active: fields[2] == "1", dead: fields[3] == "1"}
+			if len(fields) >= 5 {
+				if pid, err := strconv.ParseInt(fields[4], 10, 32); err == nil {
+					lp.pid = int32(pid)
+				}
+			}
+			if len(fields) >= 6 {
+				// last field: a start command may itself contain tabs
+				lp.start = strings.Join(fields[5:], "\t")
+			}
+			panes[fields[0]] = append(panes[fields[0]], lp)
 		}
 	}
 
@@ -281,6 +302,9 @@ func ParseLiveOutput(out string) []LiveSession {
 			}
 		}
 		s.ActiveCmd = cmd
+		for _, p := range panes[name] {
+			s.Panes = append(s.Panes, LivePane{Cmd: p.cmd, Start: p.start, PID: p.pid, Dead: p.dead})
+		}
 		out2 = append(out2, s)
 	}
 	return out2
@@ -417,7 +441,9 @@ func (c *Ctl) Freeze(ctx context.Context, name string) (*model.Session, error) {
 		}
 	}
 	if needPS {
-		procs = loadProcIndex()
+		// Fresh: a freeze is explicit and rare, and a cached snapshot can
+		// predate a tool started moments ago.
+		procs = procIndexSnapshot(true)
 	}
 	type winAcc struct {
 		idx    int

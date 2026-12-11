@@ -35,3 +35,24 @@ func TestDetectPaneCmdUnwrapsInterpreters(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLiveOutputCarriesPaneDetail(t *testing.T) {
+	out := "S\t$1\twork\t1\t/p\t0\t0\t0\t0\t/s\t1\t2\t\n" +
+		"P\twork\tnode\t1\t0\t4242\tnode cli.js\t--flag\n" +
+		"P\twork\tfish\t0\t1\t4243\t\n" +
+		"P\twork\tnvim\t0\t0\n" // older format without pid/start
+	live := ParseLiveOutput(out)
+	if len(live) != 1 || len(live[0].Panes) != 3 {
+		t.Fatalf("live = %+v", live)
+	}
+	p := live[0].Panes
+	if p[0].PID != 4242 || p[0].Start != "node cli.js\t--flag" || p[0].Cmd != "node" {
+		t.Errorf("pane 0 = %+v", p[0])
+	}
+	if !p[1].Dead || p[1].PID != 4243 {
+		t.Errorf("pane 1 = %+v", p[1])
+	}
+	if p[2].PID != 0 || p[2].Cmd != "nvim" {
+		t.Errorf("pane 2 = %+v", p[2])
+	}
+}
