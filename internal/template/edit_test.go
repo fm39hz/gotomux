@@ -3,6 +3,8 @@ package template
 import (
 	"strings"
 	"testing"
+
+	"github.com/fm39hz/gotomux/internal/model"
 )
 
 func TestParseSplitAndLegacyLayout(t *testing.T) {
@@ -44,5 +46,26 @@ func TestParseClassifiesDump(t *testing.T) {
 	}
 	if !strings.Contains(out, `"split": "even-vertical"`) {
 		t.Fatalf("want split even-vertical: %s", out)
+	}
+}
+
+// A preset whose name looks like a shape id must keep its cwd, and its panes'
+// launch lines must survive an edit round trip.
+func TestFormatParseRoundTripsPresetDetails(t *testing.T) {
+	for _, name := range []string{"default", "shape-notes", "work"} {
+		p := &model.Session{Name: name, Cwd: "/srv/proj", Windows: []model.Window{{
+			Name: "editor", Cwd: "/srv/proj",
+			Panes: []model.Pane{{Cwd: "/srv/proj", Cmd: "nvim", StartCmd: "nvim -S session.vim"}},
+		}}}
+		got, err := Parse(Format(p))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got.Name != name || got.Cwd != "/srv/proj" {
+			t.Fatalf("%s: name/cwd = %q %q", name, got.Name, got.Cwd)
+		}
+		if pn := got.Windows[0].Panes[0]; pn.StartCmd != "nvim -S session.vim" || pn.Cmd != "nvim" {
+			t.Fatalf("%s: pane = %+v", name, pn)
+		}
 	}
 }

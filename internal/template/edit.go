@@ -37,7 +37,8 @@ import (
 //	cmd:   tool intent on that pane (nvim, yazi, opencode, ...); omit = shell
 //	never: tmux dump strings, abs paths, % ratios, cwd on pure shapes
 //
-// Instance presets may add "cwd" for restore-that-session only.
+// Instance presets may add "cwd" for restore-that-session only, and "start"
+// on a pane: the full command line it was started with (args included).
 // Legacy keys "fork", "class", "layout" accepted on parse.
 
 type presetJSON struct {
@@ -67,6 +68,9 @@ type paneJSON struct {
 	// CmdPath keeps the frozen absolute executable so replay does not depend
 	// on the spawning environment's PATH.
 	CmdPath string `json:"cmd_path,omitempty"`
+	// Start is the full launch line (with arguments) of an instance preset.
+	// Without it an edit round trip replaced `nvim -S s.vim` with `nvim`.
+	Start string `json:"start,omitempty"`
 }
 
 func (w windowJSON) splitValue() string {
@@ -82,7 +86,10 @@ func (w windowJSON) splitValue() string {
 func Format(p *model.Session) string {
 	root := p.Cwd
 	j := presetJSON{}
-	if isShapeID(p.Name) || (p.Cwd == "" && looksLikeShapeTree(p)) {
+	// A shape has no paths. The name alone does not decide it: a preset called
+	// "default" or "shape-x" used to lose its cwd on every edit.
+	pureShape := p.Cwd == "" && (isShapeID(p.Name) || looksLikeShapeTree(p))
+	if pureShape {
 		// pure shape: id inside, label + fork for humans
 		j.ID = p.Name
 		if j.ID == "" || j.ID == "tmp" {
@@ -112,6 +119,9 @@ func Format(p *model.Session) string {
 		}
 		for _, pn := range panes {
 			pj := paneJSON{Cmd: pn.Cmd, CmdPath: pn.CmdPath}
+			if !pureShape && pn.StartCmd != "" && pn.StartCmd != pn.Cmd {
+				pj.Start = pn.StartCmd
+			}
 			cwd := pn.Cwd
 			if cwd == "" {
 				cwd = w.Cwd
@@ -189,7 +199,7 @@ func Parse(text string) (*model.Session, error) {
 				if cwd == "" {
 					cwd = p.Cwd
 				}
-				pw.Panes = append(pw.Panes, model.Pane{Idx: k, Cwd: cwd, Cmd: pn.Cmd, CmdPath: pn.CmdPath})
+				pw.Panes = append(pw.Panes, model.Pane{Idx: k, Cwd: cwd, Cmd: pn.Cmd, CmdPath: pn.CmdPath, StartCmd: pn.Start})
 			}
 		}
 		if pw.Cwd == "" && len(pw.Panes) > 0 {
@@ -343,8 +353,11 @@ func Edit(st store.Storer, name string, pick func([]string) (string, error)) err
 	if err := CommitObservedEdit(st, p, np); err != nil {
 		return err
 	}
-	outDir, _ := store.DataDir()
-	fmt.Println("saved", np.Name, "->", filepath.Join(outDir, "state.db"))
+	where := "state.db"
+	if d, ok := st.(interface{ Dir() string }); ok && d.Dir() != "" {
+		where = filepath.Join(d.Dir(), "state.db")
+	}
+	fmt.Println("saved", np.Name, "->", where)
 	return nil
 }
 

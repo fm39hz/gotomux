@@ -178,6 +178,18 @@ func DataDir() (string, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Config is the configuration the store was opened with (nil for Open).
+func (s *Store) Config() *config.Config { return s.cfg }
+
+// Dir is the data directory holding state.db.
+func (s *Store) Dir() string {
+	if s.cfg != nil {
+		return s.cfg.ResolveDataDir()
+	}
+	dir, _ := DataDir()
+	return dir
+}
+
 // Ping checks the DB connection is alive.
 func (s *Store) Ping() error {
 	if s == nil || s.db == nil {
