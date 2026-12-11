@@ -1,20 +1,36 @@
 version: 2
+# One PR per ecosystem per month instead of one per dependency. Go major
+# bumps stay ungrouped because they change import paths and need review.
+# Security updates are not affected by the schedule; they still open at once.
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore"
       prefix-development: "chore"
       include: "scope"
+    groups:
+      go-deps:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+      go-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # Composite actions are not scanned from "/"; list them explicitly.
+    directories:
+      - "/"
+      - "/.github/actions/install-tmux"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      actions:
+        patterns: ["*"]
