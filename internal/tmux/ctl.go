@@ -49,6 +49,20 @@ func IsNoServerError(err error) bool {
 	return false
 }
 
+// isEmptyServerError recognizes a live server that has no sessions left: a
+// server kept up by exit-empty off outlives its last session, and the
+// target-less list-panes in ListLive then fails with "no current target"
+// instead of listing nothing.
+func isEmptyServerError(err error) bool {
+	text := err.Error()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		text += " " + string(ee.Stderr)
+	}
+	msg := strings.ToLower(text)
+	return strings.Contains(msg, "no current target") || strings.Contains(msg, "no sessions")
+}
+
 func noServerText(s string) bool {
 	msg := strings.ToLower(s)
 	switch {
@@ -139,7 +153,7 @@ func (c *Ctl) ListLive(ctx context.Context) ([]LiveSession, error) {
 		[]string{"list-panes", "-s", "-F", ListPanesFmt},
 	)
 	if err != nil {
-		if IsNoServerError(err) {
+		if IsNoServerError(err) || isEmptyServerError(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("tmux list: %w", err)

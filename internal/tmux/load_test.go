@@ -325,3 +325,26 @@ func TestFreezeReplaySurvivesLaunchEnv(t *testing.T) {
 		t.Fatalf("rebuilt session lost a window: windows = %q, want editor\\nagent (tool replayed)", got)
 	}
 }
+
+// A server kept alive by exit-empty off outlives its last session; listing it
+// must report no sessions rather than fail on the target-less list-panes.
+func TestListLiveOnServerWithoutSessions(t *testing.T) {
+	tmuxtest.Isolate(t)
+	ctl, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"new-session", "-d", "-s", "tp-last"},
+		{"set-option", "-s", "exit-empty", "off"},
+		{"kill-session", "-t", "=tp-last"},
+	} {
+		if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+			t.Fatalf("tmux %v: %v %s", args, err, out)
+		}
+	}
+	live, err := ctl.ListLive(context.Background())
+	if err != nil || len(live) != 0 {
+		t.Fatalf("empty server: live=%+v err=%v", live, err)
+	}
+}
