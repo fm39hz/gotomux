@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -114,9 +113,6 @@ func OpenWithConfig(cfg *config.Config) (*Store, error) {
 		return nil, err
 	}
 	defer func() { _ = unlock() }()
-	if err := migrateLegacyDB(dir); err != nil {
-		return nil, fmt.Errorf("copy legacy database: %w", err)
-	}
 	db, err := sql.Open("sqlite", filepath.Join(dir, "state.db"))
 	if err != nil {
 		return nil, err
@@ -179,84 +175,6 @@ func DataDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".local", "share", "gotomux"), nil
-}
-
-// migrateLegacyDB copies state.db from old product dirs once when gotomux has no sessions.
-// Does not keep reading legacy paths afterward.
-func migrateLegacyDB(dir string) error {
-	dst := filepath.Join(dir, "state.db")
-	// already has content?
-	if hasSessionRows(dst) {
-		return nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	roots := []string{filepath.Join(home, ".local", "share")}
-	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-		roots = append([]string{xdg}, roots...)
-	}
-	var src string
-	for _, root := range roots {
-		for _, leg := range []string{"tmux_project", "go-tomux"} {
-			p := filepath.Join(root, leg, "state.db")
-			if hasSessionRows(p) {
-				src = p
-				break
-			}
-		}
-		if src != "" {
-			break
-		}
-	}
-	if src == "" {
-		return nil
-	}
-	// close any WAL on source by best-effort copy of main file only is wrong if WAL pending;
-	// use sqlite backup via file copy of db+wal+shm when present.
-	for _, suf := range []string{"", "-wal", "-shm"} {
-		s := src + suf
-		d := dst + suf
-		if _, err := os.Stat(s); err != nil {
-			continue
-		}
-		if err := copyFile(s, d); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func hasSessionRows(dbPath string) bool {
-	st, err := os.Stat(dbPath)
-	if err != nil || st.Size() == 0 {
-		return false
-	}
-	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		return false
-	}
-	defer db.Close()
-	n, err := dbgen.New(db).CountSessionRows(context.Background())
-	return err == nil && n > 0
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		return err
-	}
-	return out.Close()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
