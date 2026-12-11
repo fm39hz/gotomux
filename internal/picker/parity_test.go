@@ -132,7 +132,7 @@ func TestPathParity(t *testing.T) {
 			// from different Recency/Cooccur would be luck, not parity.
 			for i := range local.ui.items {
 				a, b := local.ui.items[i], seeded.ui.items[i]
-				if a.Recency != b.Recency {
+				if !sameRecency(a, b) {
 					t.Errorf("%s: Recency %d vs %d", a.Name, a.Recency, b.Recency)
 				}
 				if a.Cooccur != b.Cooccur {
@@ -443,7 +443,7 @@ func assertParityRows(t *testing.T, label string, local, seeded model) {
 		if a.Kind != b.Kind {
 			t.Errorf("%s: %s Kind %v vs %v", label, a.Name, a.Kind, b.Kind)
 		}
-		if a.Recency != b.Recency {
+		if !sameRecency(a, b) {
 			t.Errorf("%s: %s Recency %d vs %d", label, a.Name, a.Recency, b.Recency)
 		}
 		if a.Cooccur != b.Cooccur {
@@ -685,4 +685,16 @@ func TestDualModeParityMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sameRecency compares ranking recency between the two build paths. A Create
+// row is stamped with the wall clock when its model is built, so two models
+// built across a second boundary legitimately differ by one; every other kind
+// carries stored data and must match exactly.
+func sameRecency(a, b Item) bool {
+	if a.Kind == KindCreate && b.Kind == KindCreate {
+		d := a.Recency - b.Recency
+		return a.Recency > 0 && b.Recency > 0 && d >= -2 && d <= 2
+	}
+	return a.Recency == b.Recency
 }
