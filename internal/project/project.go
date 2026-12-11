@@ -58,7 +58,14 @@ func findRoot(start string) rootStatus {
 		path = parent
 	}
 	for _, p := range chain {
-		projectRootMemo.Store(p, st)
+		if st.found {
+			// Every directory walked lies under the found root.
+			projectRootMemo.Store(p, st)
+			continue
+		}
+		// A miss echoes each start back. Storing the deepest start for its
+		// ancestors made a later lookup of /a answer /a/b/c.
+		projectRootMemo.Store(p, rootStatus{root: p})
 	}
 	return st
 }
