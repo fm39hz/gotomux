@@ -22,10 +22,6 @@ import (
 	"github.com/fm39hz/gotomux/internal/zoxide"
 )
 
-// gitConcurrency bounds the .git/HEAD reads during a sync. They are off the IPC
-// response path entirely, so this only needs to stay polite to the disk.
-const gitConcurrency = 8
-
 // servedPaths lists every path that appears in the payload, so git labels cover
 // presets and zoxide rows too. Only live-session paths used to be resolved, which
 // meant preset and zoxide rows never showed a branch on the daemon path no matter
@@ -136,6 +132,7 @@ func (d *Daemon) ccTimeouts() int64 {
 }
 
 func New(cfg *config.Config) (*Daemon, error) {
+	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
 	ctl, err := tmux.New()
 	if err != nil {
 		return nil, err
@@ -190,6 +187,7 @@ func (d *Daemon) ReloadConfig(cfg *config.Config) {
 		return
 	}
 	d.cfgPtr.Store(cfg)
+	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
 	log.Println("config reloaded")
 }
 
@@ -263,21 +261,30 @@ func (d *Daemon) ensureControl() {
 func (d *Daemon) ensureDB() {
 	d.stMu.Lock()
 	defer d.stMu.Unlock()
-	if d.st == nil {
-		return
+	select {
+	case <-d.stopCh:
+		return // Close owns the store from here on
+	default:
 	}
-	if err := d.st.Ping(); err != nil {
+	if d.st != nil {
+		err := d.st.Ping()
+		if err == nil {
+			return
+		}
 		d.storeErrs.Add(1)
 		log.Printf("[store] [ERROR] ping: %v — reopening", err)
 		d.st.Close()
-		if st, err := store.OpenWithConfig(d.conf()); err == nil {
-			d.st = st
-			log.Printf("[store] [INFO] reopened")
-		} else {
-			log.Printf("[store] [ERROR] reopen: %v", err)
-			d.st = nil
-		}
+		d.st = nil
 	}
+	// A nil store is retried on every poll. It used to be terminal: one failed
+	// reopen left the daemon serving without a store until it was restarted.
+	st, err := store.OpenWithConfig(d.conf())
+	if err != nil {
+		log.Printf("[store] [ERROR] reopen: %v", err)
+		return
+	}
+	d.st = st
+	log.Printf("[store] [INFO] reopened")
 }
 
 // ensureSocket exits the daemon if its socket file has disappeared.
@@ -430,7 +437,7 @@ func (d *Daemon) syncNowInner() {
 	d.cacheMu.RLock()
 	zox := d.cachedZoxide
 	d.cacheMu.RUnlock()
-	branches := gitinfo.Labels(servedPaths(sessions, presets, zox), gitConcurrency)
+	branches := gitinfo.Labels(servedPaths(sessions, presets, zox), d.conf().GitConcurrency)
 
 	d.cacheMu.Lock()
 	if tmuxOK {

@@ -838,3 +838,24 @@ func TestHandleConnRecoversPanicsPerRequest(t *testing.T) {
 		t.Errorf("ping after recovered panic not OK: %+v", pong)
 	}
 }
+
+// A failed reopen used to leave d.st nil for good: ensureDB returned early on
+// nil, so the daemon served without a store until it was restarted.
+func TestEnsureDBRecoversFromLostStore(t *testing.T) {
+	d := newBare(t, nil)
+	d.stMu.Lock()
+	d.st.Close()
+	d.st = nil
+	d.stMu.Unlock()
+
+	d.ensureDB()
+
+	d.stMu.Lock()
+	defer d.stMu.Unlock()
+	if d.st == nil {
+		t.Fatal("ensureDB did not reopen a lost store")
+	}
+	if err := d.st.Ping(); err != nil {
+		t.Fatalf("reopened store: %v", err)
+	}
+}

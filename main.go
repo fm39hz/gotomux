@@ -54,6 +54,7 @@ Flags:
 func main() {
 	initEventBus()
 	cfg := config.Load()
+	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
