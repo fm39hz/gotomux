@@ -19,6 +19,12 @@ updates:
       go-security:
         applies-to: security-updates
         patterns: ["*"]
+    ignore:
+      # gotmux owns control-mode framing and the command transport; it is
+      # pinned on purpose (AGENTS.md). 0.x minors may break, so move it only
+      # by hand after re-running the live-tmux suite.
+      - dependency-name: "github.com/zigai/gotmux"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     # Composite actions are not scanned from "/"; list them explicitly.
