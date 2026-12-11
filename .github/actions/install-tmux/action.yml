@@ -16,7 +16,7 @@ runs:
   steps:
     - name: Cache tmux binary
       id: cache-tmux
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.local/tmux
         key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tmux-version }}
