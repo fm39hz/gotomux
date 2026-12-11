@@ -18,7 +18,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -35,7 +35,7 @@ jobs:
         run: echo "TAG_BEFORE=$(git tag --list 'v*' --sort=-v:refname | head -1)" >> "$GITHUB_ENV"
 
       - name: Release
-        uses: cycjimmy/semantic-release-action@v4
+        uses: cycjimmy/semantic-release-action@v8
         with:
           # exec is not in the action's default plugin set; without this the
           # prepare hook fails with "Cannot find module".
