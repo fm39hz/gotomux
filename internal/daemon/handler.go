@@ -29,6 +29,9 @@ type Request struct {
 	ServerKey string `json:"server_key,omitempty"`
 	Outcome   string `json:"outcome,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// Path is the selected project path; only diagnostic, for failures of
+	// rows that have no runtime identity yet.
+	Path string `json:"path,omitempty"`
 }
 
 type Response struct {
@@ -227,7 +230,13 @@ func (d *Daemon) serveRequest(enc *json.Encoder, req Request) error {
 			return enc.Encode(Response{OK: false, Error: "invalid connect outcome"})
 		}
 		if req.RuntimeID == "" || req.ServerKey == "" {
-			return enc.Encode(Response{OK: false, Error: "missing connect runtime identity"})
+			// A failed create/preset load never got a runtime identity; it is
+			// still worth a log line. A success without one is malformed.
+			if req.Outcome != "failed" {
+				return enc.Encode(Response{OK: false, Error: "missing connect runtime identity"})
+			}
+			log.Printf("[connect] outcome=failed name=%q path=%q error=%q", req.Name, req.Path, req.Error)
+			return enc.Encode(Response{OK: true})
 		}
 		if req.Outcome == "failed" {
 			log.Printf("[connect] outcome=failed name=%q runtime_id=%s server_key=%s error=%q", req.Name, req.RuntimeID, req.ServerKey, req.Error)
