@@ -348,3 +348,41 @@ func TestListLiveOnServerWithoutSessions(t *testing.T) {
 		t.Fatalf("empty server: live=%+v err=%v", live, err)
 	}
 }
+
+// list-panes -s without a target covers only one session, so every other
+// session came back with an empty ActiveCmd and the picker showed it idle.
+func TestListLiveReportsActiveCommandForEverySession(t *testing.T) {
+	tmuxtest.Isolate(t)
+	ctl, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tp-busy-a", "tp-busy-b"} {
+		if out, err := exec.Command("tmux", "new-session", "-d", "-s", name, "sleep", "300").CombinedOutput(); err != nil {
+			t.Fatalf("new-session %s: %v %s", name, err, out)
+		}
+	}
+	// Right after new-session a pane briefly reports the forked "tmux" before
+	// it execs the command, so wait for both to settle.
+	var live []LiveSession
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		live, err = ctl.ListLive(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		busy := 0
+		for _, s := range live {
+			if (s.Name == "tp-busy-a" || s.Name == "tp-busy-b") && s.ActiveCmd == "sleep" {
+				busy++
+			}
+		}
+		if busy == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ActiveCmd not reported for every session: %+v", live)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

@@ -30,14 +30,16 @@ func FindRootStatus(start string) (root string, found bool) {
 }
 
 func findRoot(start string) rootStatus {
-	start = filepath.Clean(start)
+	// Check before Clean: Clean("") is ".", which made this branch dead and
+	// returned "." as the root of an empty start.
 	if start == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			start = cwd
-		} else {
-			return rootStatus{root: start}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return rootStatus{}
 		}
+		start = cwd
 	}
+	start = filepath.Clean(start)
 	if v, ok := projectRootMemo.Load(start); ok {
 		return v.(rootStatus)
 	}

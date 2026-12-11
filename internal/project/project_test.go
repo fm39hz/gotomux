@@ -91,3 +91,16 @@ func TestFindProjectRootMissDoesNotPoisonAncestors(t *testing.T) {
 		t.Fatalf("ancestor resolved to its descendant: got %q want %q", got, base)
 	}
 }
+
+// An empty start means the working directory; it used to become ".".
+func TestFindProjectRootEmptyStartUsesWorkingDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	root, found := FindRootStatus("")
+	if !found || root != dir {
+		t.Fatalf("root = %q found=%v, want %q", root, found, dir)
+	}
+}

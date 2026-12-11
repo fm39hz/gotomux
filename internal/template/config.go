@@ -27,6 +27,16 @@ func configBaseDir(cfg *config.Config) string {
 	return ""
 }
 
+// storeConfig is the configuration the store was opened with. The mirror
+// follows it so config_dir is honored; it used to resolve XDG itself and
+// write shapes to the default directory regardless of config.toml.
+func storeConfig(st store.Storer) *config.Config {
+	if c, ok := st.(interface{ Config() *config.Config }); ok {
+		return c.Config()
+	}
+	return nil
+}
+
 func configShapesDir(cfg *config.Config) string {
 	base := configBaseDir(cfg)
 	if base == "" {
@@ -42,8 +52,8 @@ func configShapesDir(cfg *config.Config) string {
 	return dir
 }
 
-func shapeFilePath(id, label string) string {
-	dir := configShapesDir(nil)
+func shapeFilePath(st store.Storer, id, label string) string {
+	dir := configShapesDir(storeConfig(st))
 	if dir == "" || id == "" {
 		return ""
 	}
@@ -83,7 +93,7 @@ func writeConfigMirror(st store.Storer, id, body string) {
 		return
 	}
 	label := shapeLabelFromBody(id, body)
-	path := shapeFilePath(id, label)
+	path := shapeFilePath(st, id, label)
 	if path == "" {
 		return
 	}
@@ -149,7 +159,7 @@ func reconcileConfigShapes(st store.Storer) {
 	if st == nil {
 		return
 	}
-	dir := configShapesDir(nil)
+	dir := configShapesDir(storeConfig(st))
 	if dir == "" {
 		return
 	}
@@ -180,7 +190,7 @@ func reconcileConfigShapes(st store.Storer) {
 			}
 		}
 		label := shapeLabelFromBody(id, body)
-		path := shapeFilePath(id, label)
+		path := shapeFilePath(st, id, label)
 		if path == "" {
 			continue
 		}
@@ -265,7 +275,7 @@ func syncConfigToDB(st store.Storer) {
 	syncMu.Lock()
 	defer syncMu.Unlock()
 	func() {
-		dir := configShapesDir(nil)
+		dir := configShapesDir(storeConfig(st))
 		seenFile := map[string]bool{}
 		if dir != "" {
 			ents, err := os.ReadDir(dir)

@@ -15,9 +15,6 @@ FROM pane WHERE window_id = ? ORDER BY idx;
 -- name: DeleteSession :exec
 DELETE FROM session WHERE name = ?;
 
--- name: DeleteSessionsByCwdExcept :exec
-DELETE FROM session WHERE cwd = ? AND name != ?;
-
 -- name: SessionNames :many
 SELECT name FROM session;
 

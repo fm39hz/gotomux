@@ -150,7 +150,7 @@ func FindByID(sessions []LiveSession, id string) (LiveSession, bool) {
 func (c *Ctl) ListLive(ctx context.Context) ([]LiveSession, error) {
 	out, err := tmuxSequenceOutput(ctx,
 		[]string{"list-sessions", "-F", ListSessFmt},
-		[]string{"list-panes", "-s", "-F", ListPanesFmt},
+		[]string{"list-panes", "-a", "-F", ListPanesFmt},
 	)
 	if err != nil {
 		if IsNoServerError(err) || isEmptyServerError(err) {

@@ -59,7 +59,6 @@ type Storer interface {
 	CommitReconcile(sess *model.Session, journalID string) error
 	GetShapeMeta(id string) (ShapeMeta, bool)
 	SetShapeMirror(id, path, sig string) error
-	PutShape(id, key, body string) (outID string, created bool, err error)
 	UpsertShapeByID(id, key, body string) error
 	ListShapes() ([]string, error)
 	StickyID() string
@@ -178,6 +177,18 @@ func DataDir() (string, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// Config is the configuration the store was opened with (nil for Open).
+func (s *Store) Config() *config.Config { return s.cfg }
+
+// Dir is the data directory holding state.db.
+func (s *Store) Dir() string {
+	if s.cfg != nil {
+		return s.cfg.ResolveDataDir()
+	}
+	dir, _ := DataDir()
+	return dir
+}
 
 // Ping checks the DB connection is alive.
 func (s *Store) Ping() error {

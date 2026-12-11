@@ -21,15 +21,27 @@ var (
 	procIdxCache    *procIndex
 	procIdxCachedAt time.Time
 	procIdxMu       sync.Mutex
+	procIdxTTL      = 2 * time.Second
 )
 
+// SetProcCacheTTL applies config's proc_cache_ttl. Process entry points call it
+// once; a non-positive value keeps the default.
+func SetProcCacheTTL(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	procIdxMu.Lock()
+	procIdxTTL = d
+	procIdxMu.Unlock()
+}
+
 // loadProcIndex: one process table snapshot via gopsutil (no ps/fork).
-// Cached for 2 seconds — pane commands rarely change mid-freeze.
+// Cached for proc_cache_ttl (default 2s) — pane commands rarely change mid-freeze.
 func loadProcIndex() *procIndex {
 	procIdxMu.Lock()
 	defer procIdxMu.Unlock()
 
-	if procIdxCache != nil && time.Since(procIdxCachedAt) < 2*time.Second {
+	if procIdxCache != nil && time.Since(procIdxCachedAt) < procIdxTTL {
 		return procIdxCache
 	}
 	idx := &procIndex{

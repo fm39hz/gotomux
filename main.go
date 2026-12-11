@@ -54,6 +54,7 @@ Flags:
 func main() {
 	initEventBus()
 	cfg := config.Load()
+	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -103,6 +104,10 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		default:
+			// A typo like --hlep used to fall through and open the picker.
+			fmt.Fprintf(os.Stderr, "gotomux: unknown argument %q (see --help)\n", os.Args[1])
+			os.Exit(2)
 		}
 	}
 	if err := runPicker(cfg); err != nil && !errors.Is(err, errCancel) {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -144,7 +145,9 @@ func putShapeTx(tx *sql.Tx, id, key, body string) (outID string, created bool, e
 	exist, err := q.ShapeIDByKey(storeContext, key)
 	if err == nil && exist != "" {
 		now := time.Now().Unix()
-		_ = q.UpdateShapeBodyByID(storeContext, dbgen.UpdateShapeBodyByIDParams{Body: body, UpdatedAt: now, ID: exist})
+		if err := q.UpdateShapeBodyByID(storeContext, dbgen.UpdateShapeBodyByIDParams{Body: body, UpdatedAt: now, ID: exist}); err != nil {
+			return "", false, fmt.Errorf("update shape %s body: %w", exist, err)
+		}
 		return exist, false, nil
 	}
 	if id == "" {
@@ -188,7 +191,7 @@ func savePresetTx(tx *sql.Tx, sess *model.Session) error {
 
 func saveRecipeTx(tx *sql.Tx, recipe model.Recipe) error {
 	now := time.Now().Unix()
-	if err := deleteSessionsForSave(tx, recipe.Name, recipe.Cwd); err != nil {
+	if err := deleteSessionsForSave(tx, recipe.Name, recipe.Cwd, recipe.LogicalID); err != nil {
 		return err
 	}
 	q := dbgen.New(tx)
@@ -274,40 +277,6 @@ func (s *Store) GetShape(id string) (body string, ok bool) {
 	return body, err == nil && body != ""
 }
 
-// PutShape inserts if key unknown. If key exists, returns existing id without rewrite
-// (topology dedupe). Use UpsertShapeByID to update body when user edits by id.
-func (s *Store) PutShape(id, key, body string) (outID string, created bool, err error) {
-	if key == "" || body == "" {
-		return "", false, fmt.Errorf("shape needs key and body")
-	}
-	if exist, _, ok := s.GetShapeByKey(key); ok {
-		return exist, false, nil
-	}
-	if id == "" {
-		id = key
-		if len(id) > 32 {
-			id = id[:32]
-		}
-	}
-	now := time.Now().Unix()
-	err = s.q.InsertShape(storeContext, dbgen.InsertShapeParams{ID: id, Key: key, Body: body, CreatedAt: now, UpdatedAt: now})
-	if err != nil {
-		if exist, _, ok := s.GetShapeByKey(key); ok {
-			return exist, false, nil
-		}
-		id2 := id + "-" + key[:6]
-		err = s.q.InsertShape(storeContext, dbgen.InsertShapeParams{ID: id2, Key: key, Body: body, CreatedAt: now, UpdatedAt: now})
-		if err != nil {
-			if exist, _, ok := s.GetShapeByKey(key); ok {
-				return exist, false, nil
-			}
-			return "", false, err
-		}
-		return id2, true, nil
-	}
-	return id, true, nil
-}
-
 // UpsertShapeByID writes/updates shape at stable id (hand-edit / re-export path).
 // If another row already owns the same topology key, keep the existing id (dedupe)
 // and drop the duplicate id (rewire sticky/placement).
@@ -319,16 +288,38 @@ func (s *Store) UpsertShapeByID(id, key, body string) error {
 		key = id
 	}
 	now := time.Now().Unix()
-	if exist, _, ok := s.GetShapeByKey(key); ok && exist != id {
-		// same essence under two ids -> keep exist, merge pointers, delete id
-		_ = s.q.UpdateShapeBodyAndTime(storeContext, dbgen.UpdateShapeBodyAndTimeParams{Body: body, UpdatedAt: now, ID: exist})
-		_ = s.q.RebindStickyShape(storeContext, dbgen.RebindStickyShapeParams{ShapeID: exist, ShapeID_2: id})
-		// drop placement rows for duplicate id (patterns may already exist under exist)
-		_ = s.q.DeletePlacementForShape(storeContext, id)
-		_ = s.q.DeleteShape(storeContext, id)
-		return nil
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	return s.q.UpsertShapeByID(storeContext, dbgen.UpsertShapeByIDParams{ID: id, Key: key, Body: body, CreatedAt: now, UpdatedAt: now})
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	exist, err := q.ShapeIDByKey(storeContext, key)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("upsert shape %s lookup: %w", id, err)
+	}
+	if err == nil && exist != "" && exist != id {
+		// Same essence under two ids: keep exist, repoint sticky, drop the
+		// duplicate. One transaction, so a failure cannot leave sticky aimed at
+		// a deleted shape or placement rows without their shape.
+		if err := q.UpdateShapeBodyAndTime(storeContext, dbgen.UpdateShapeBodyAndTimeParams{Body: body, UpdatedAt: now, ID: exist}); err != nil {
+			return fmt.Errorf("upsert shape %s body: %w", exist, err)
+		}
+		if err := q.RebindStickyShape(storeContext, dbgen.RebindStickyShapeParams{ShapeID: exist, ShapeID_2: id}); err != nil {
+			return fmt.Errorf("upsert shape %s sticky: %w", exist, err)
+		}
+		if err := q.DeletePlacementForShape(storeContext, id); err != nil {
+			return fmt.Errorf("upsert shape %s placement: %w", id, err)
+		}
+		if err := q.DeleteShape(storeContext, id); err != nil {
+			return fmt.Errorf("upsert shape %s duplicate: %w", id, err)
+		}
+		return tx.Commit()
+	}
+	if err := q.UpsertShapeByID(storeContext, dbgen.UpsertShapeByIDParams{ID: id, Key: key, Body: body, CreatedAt: now, UpdatedAt: now}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ListShapes returns all shape ids (for export).

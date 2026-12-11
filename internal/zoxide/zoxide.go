@@ -83,8 +83,7 @@ func Rows(paths []string) []store.ZoxRow {
 // any stale row is already past its TTL and indistinguishable from absent.
 func RowsChecked(paths []string, rc RootNegativeCache) []store.ZoxRow {
 	rows := make([]store.ZoxRow, 0, len(paths))
-	seenName := make(map[string]bool, len(paths))
-	seenPath := make(map[string]bool, len(paths))
+	seen := make(map[string]bool, len(paths))
 	n := len(paths)
 	for i, p := range paths {
 		var name, root string
@@ -108,14 +107,18 @@ func RowsChecked(paths []string, rc RootNegativeCache) []store.ZoxRow {
 		if name == "" {
 			continue
 		}
+		// One row per project root. Two projects that share a basename are
+		// distinct projects and must both stay selectable; the name only
+		// deduplicates when there is no root to key on.
 		nr := clean(root)
-		if seenName[name] || (nr != "" && seenPath[nr]) {
+		key := "path:" + nr
+		if nr == "" {
+			key = "name:" + name
+		}
+		if seen[key] {
 			continue
 		}
-		seenName[name] = true
-		if nr != "" {
-			seenPath[nr] = true
-		}
+		seen[key] = true
 		desc := p
 		if nr != "" && clean(p) != nr {
 			desc = root

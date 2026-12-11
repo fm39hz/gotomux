@@ -29,14 +29,15 @@ func TestRowsRecencyIsListOrder(t *testing.T) {
 	}
 }
 
-func TestRowsDedupByName(t *testing.T) {
-	// Two different parents, same leaf → same session name → one row.
-	rows := Rows([]string{pfx + "/one/proj", pfx + "/two/proj"})
-	if len(rows) != 1 {
-		t.Fatalf("Rows = %d rows, want 1 (name dedup)", len(rows))
+func TestRowsDedupByRootNotName(t *testing.T) {
+	// Same leaf under two parents: two projects that happen to share a session
+	// name. Both stay; the picker resolves the name collision at connect time.
+	rows := Rows([]string{pfx + "/one/proj", pfx + "/two/proj", pfx + "/one/proj"})
+	if len(rows) != 2 {
+		t.Fatalf("Rows = %d rows, want 2 (one per root)", len(rows))
 	}
-	if rows[0].Path != pfx+"/one/proj" {
-		t.Errorf("kept %q, want the first occurrence", rows[0].Path)
+	if rows[0].Path != pfx+"/one/proj" || rows[1].Path != pfx+"/two/proj" {
+		t.Errorf("paths = %q, %q", rows[0].Path, rows[1].Path)
 	}
 }
 
