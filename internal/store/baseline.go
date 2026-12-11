@@ -57,6 +57,45 @@ func (s *Store) SaveInitialBaseline(sess *model.Session) error {
 	return tx.Commit()
 }
 
+// SaveReplacementBaseline records the first baseline of a fresh instance that
+// takes over a name whose identified baseline is orphaned: no preset references
+// it and its logical session is no longer live. The caller proves liveness; the
+// transaction re-checks everything it can see so a concurrent freeze or preset
+// save wins instead of being overwritten.
+func (s *Store) SaveReplacementBaseline(sess *model.Session, replacedLogicalID string) error {
+	if sess == nil {
+		return fmt.Errorf("save replacement baseline: nil session")
+	}
+	if replacedLogicalID == "" || replacedLogicalID == sess.LogicalID {
+		return fmt.Errorf("save replacement baseline %q: invalid replaced identity", sess.Name)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := dbgen.New(tx)
+	current, err := q.BaselineLogicalIDByName(storeContext, sess.Name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("save replacement baseline %q lookup: %w", sess.Name, err)
+	}
+	if err == nil && current != replacedLogicalID {
+		return fmt.Errorf("save replacement baseline %q: baseline changed concurrently", sess.Name)
+	}
+	if _, err := q.PresetByName(storeContext, sess.Name); err == nil {
+		return fmt.Errorf("save replacement baseline %q: a preset now owns this name", sess.Name)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("save replacement baseline %q preset lookup: %w", sess.Name, err)
+	}
+	if err := q.AbortReconcilesForReplacement(storeContext, dbgen.AbortReconcilesForReplacementParams{UpdatedAt: time.Now().Unix(), SessionLogicalID: replacedLogicalID}); err != nil {
+		return fmt.Errorf("save replacement baseline %q reconcile journal: %w", sess.Name, err)
+	}
+	if err := saveBaselineTx(tx, sess, true); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) GetBaselineState(name string) (*model.Baseline, error) {
 	session, err := s.GetBaseline(name)
 	if err != nil || session == nil {

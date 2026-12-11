@@ -163,7 +163,9 @@ The baseline envelope `logical_id` must agree with the `LogicalID` inside its JS
 
 ### Connect behavior
 
-Inside tmux (`$TMUX` set): switch to the observed session ID. Outside: attach to the observed session ID. `Load` returns an error if its name already exists; callers must resolve/attach explicitly. Enter on Create/Zoxide: attach a same-name live session only when its observed project root matches; an identified name collision stops before creation. With no live or identified-name conflict, bake the sticky shape as a new instance. Preset rows instantiate their saved recipe by logical identity.
+Inside tmux (`$TMUX` set): switch to the observed session ID. Outside: attach to the observed session ID. `Load` returns an error if its name already exists; callers must resolve/attach explicitly. Enter on Create/Zoxide: attach a same-name live session only when its observed project root matches; an identified name collision stops before creation. With no live or identified-name conflict, bake the sticky shape as a new instance.
+
+**A baseline is a reconcile contract, never a name reservation.** On Create/Zoxide, an identified baseline with no preset blocks the name only while its logical session is live: live under another name (renamed in tmux) and same project root → attach that owner; different root → refuse; not live anywhere → it is orphaned and `SaveReplacementBaseline` takes the name over in one transaction (re-checks no preset and the same old logical ID, aborts its journals). The old rule refused every identified baseline, so any session created from Zoxide/Create and later killed locked its own name forever. `Store.Delete` (`^d`) removes the preset's baseline (by name and by logical ID) and aborts its journals in the same transaction. Preset rows instantiate their saved recipe by logical identity.
 
 `project.FindProjectRoot` walks up for `project.godot`, `.git`, `package.json`, `Cargo.toml`, `go.mod`. `project.SessionName` sanitizes the basename to `[a-z0-9-]`.
 

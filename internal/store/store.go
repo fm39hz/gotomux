@@ -48,6 +48,7 @@ type Storer interface {
 
 	SaveBaseline(sess *model.Session) error
 	SaveInitialBaseline(sess *model.Session) error
+	SaveReplacementBaseline(sess *model.Session, replacedLogicalID string) error
 	BindPresetIdentity(sess *model.Session) error
 	GetBaseline(name string) (*model.Session, error)
 	GetBaselineByLogicalID(id string) (*model.Session, error)

@@ -330,8 +330,40 @@ func (s *Store) Touch(name string) error {
 	return s.q.TouchSession(storeContext, dbgen.TouchSessionParams{LastUsed: time.Now().Unix(), Name: name})
 }
 
+// Delete removes a preset together with the reconcile contract that hangs off
+// it, in one transaction. A baseline outliving its preset used to keep the
+// session name claimed forever: nothing could be selected to load it, and a
+// fresh create from Zoxide/Create was refused because the name looked owned.
 func (s *Store) Delete(name string) error {
-	return s.q.DeleteSession(storeContext, name)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	var logicalID string
+	preset, err := q.PresetByName(storeContext, name)
+	switch {
+	case err == nil:
+		logicalID = preset.LogicalID
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("delete preset %q lookup: %w", name, err)
+	}
+	if err := q.DeleteSession(storeContext, name); err != nil {
+		return err
+	}
+	if err := q.DeleteBaselineByName(storeContext, name); err != nil {
+		return fmt.Errorf("delete preset %q baseline: %w", name, err)
+	}
+	if logicalID != "" {
+		if err := q.DeleteBaselineByLogicalID(storeContext, logicalID); err != nil {
+			return fmt.Errorf("delete preset %q baseline: %w", name, err)
+		}
+	}
+	if err := q.AbortReconcilesForPresetDelete(storeContext, dbgen.AbortReconcilesForPresetDeleteParams{UpdatedAt: time.Now().Unix(), SessionName: name, SessionLogicalID: logicalID}); err != nil {
+		return fmt.Errorf("delete preset %q reconcile journal: %w", name, err)
+	}
+	return tx.Commit()
 }
 
 // RebindName moves ranking telemetry old->new after preset rename.

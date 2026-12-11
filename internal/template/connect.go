@@ -305,6 +305,9 @@ const (
 	baselineInitialize baselineWritePolicy = iota
 	baselineRetain
 	baselineBindRecipeOnly
+	// baselineReplaceOrphan takes over a name whose identified baseline has no
+	// preset and no live logical owner.
+	baselineReplaceOrphan
 )
 
 func connectPreset(ctl tmux.Connector, st store.Storer, p *model.Session, intent connectIntent) (retErr error) {
@@ -364,6 +367,7 @@ func connectPreset(ctl tmux.Connector, st store.Storer, p *model.Session, intent
 	instanceValue := recipe.Session()
 	instance := &instanceValue
 	writePolicy := baselineInitialize
+	var replacedLogicalID string
 	if st != nil {
 		storedPreset, err := st.Get(p.Name)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -388,7 +392,22 @@ func connectPreset(ctl tmux.Connector, st store.Storer, p *model.Session, intent
 			}
 		}
 		if intent == connectNewProject && storedBaseline != nil {
-			return fmt.Errorf("create project %q: an identified baseline already owns this session name; select its preset or freeze an intentional replacement", p.Name)
+			if storedPreset != nil {
+				return fmt.Errorf("create project %q: an identified baseline already owns this session name; select its preset or freeze an intentional replacement", p.Name)
+			}
+			// A baseline is the reconcile contract of one logical session, not
+			// a reservation of its name. Without a preset it only blocks the
+			// name while that logical session is still alive somewhere.
+			owner, err := liveLogicalOwner(ctx, ctl, storedBaseline.LogicalID)
+			if err != nil {
+				return fmt.Errorf("create project %q: %w", p.Name, err)
+			}
+			if owner != nil {
+				return connectRenamedOwner(ctx, ctl, p, owner)
+			}
+			replacedLogicalID = storedBaseline.LogicalID
+			storedBaseline = nil
+			writePolicy = baselineReplaceOrphan
 		}
 		if storedPreset != nil {
 			if intent == connectNewProject {
@@ -495,6 +514,10 @@ func connectPreset(ctl tmux.Connector, st store.Storer, p *model.Session, intent
 				if err := st.SaveInitialBaseline(baseline); err != nil {
 					return nil, fmt.Errorf("save baseline %q: %w", p.Name, err)
 				}
+			case baselineReplaceOrphan:
+				if err := st.SaveReplacementBaseline(baseline, replacedLogicalID); err != nil {
+					return nil, fmt.Errorf("replace orphaned baseline %q: %w", p.Name, err)
+				}
 			}
 		}
 		creationComplete = true
@@ -509,6 +532,49 @@ func connectPreset(ctl tmux.Connector, st store.Storer, p *model.Session, intent
 		return fmt.Errorf("load preset %q: tmux adapter cannot connect by verified runtime identity", p.Name)
 	}
 	return connector.ConnectObserved(ctx, observed.TmuxID, observed.ServerKey)
+}
+
+// sameProjectRoot reports whether two paths resolve to the same project root,
+// returning the root of got for diagnostics.
+func sameProjectRoot(got, want string) (string, bool) {
+	gotRoot := filepath.Clean(project.FindProjectRoot(got))
+	return gotRoot, gotRoot == filepath.Clean(project.FindProjectRoot(want))
+}
+
+// liveLogicalOwner finds the live session carrying logicalID under any name.
+func liveLogicalOwner(ctx context.Context, ctl tmux.Connector, logicalID string) (*tmux.LiveSession, error) {
+	live, err := ctl.ListLive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("logical owner lookup: %w", err)
+	}
+	var owner *tmux.LiveSession
+	for i := range live {
+		if live[i].LogicalID != logicalID {
+			continue
+		}
+		if owner != nil {
+			return nil, fmt.Errorf("logical session %s has multiple live owners", logicalID)
+		}
+		owner = &live[i]
+	}
+	return owner, nil
+}
+
+// connectRenamedOwner attaches a project entry to the live incarnation of its
+// baseline that was renamed inside tmux, instead of creating a second instance
+// of the same logical session.
+func connectRenamedOwner(ctx context.Context, ctl tmux.Connector, p *model.Session, owner *tmux.LiveSession) error {
+	if owner.Path == "" || p.Cwd == "" {
+		return fmt.Errorf("create project %q: its logical session is live as %q without project path evidence; refusing to attach or duplicate it", p.Name, owner.Name)
+	}
+	if gotRoot, same := sameProjectRoot(owner.Path, p.Cwd); !same {
+		return fmt.Errorf("create project %q: name is held by logical session live as %q in project %q", p.Name, owner.Name, gotRoot)
+	}
+	connector, ok := ctl.(tmux.ObservedConnector)
+	if !ok {
+		return fmt.Errorf("create project %q: tmux adapter cannot connect by observed runtime identity", p.Name)
+	}
+	return connector.ConnectObserved(ctx, owner.ID, owner.ServerKey)
 }
 
 func connectLiveByName(ctl tmux.Connector, name, expectedPath string) error {
@@ -532,10 +598,8 @@ func connectLiveByName(ctl tmux.Connector, name, expectedPath string) error {
 	if expectedPath == "" || match.Path == "" {
 		return fmt.Errorf("same-name live session %q has no project path evidence; refusing name-only attach", name)
 	}
-	wantRoot := filepath.Clean(project.FindProjectRoot(expectedPath))
-	gotRoot := filepath.Clean(project.FindProjectRoot(match.Path))
-	if wantRoot != gotRoot {
-		return fmt.Errorf("same-name live session %q belongs to project %q, selected project is %q", name, gotRoot, wantRoot)
+	if gotRoot, same := sameProjectRoot(match.Path, expectedPath); !same {
+		return fmt.Errorf("same-name live session %q belongs to project %q, selected project is %q", name, gotRoot, filepath.Clean(project.FindProjectRoot(expectedPath)))
 	}
 	connector, ok := ctl.(tmux.ObservedConnector)
 	if !ok {
