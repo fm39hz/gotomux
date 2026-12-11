@@ -62,3 +62,21 @@ WHERE status IN ('planned', 'running', 'needs_attention')
 UPDATE reconcile_journal
 SET status = 'aborted', last_error = 'superseded by explicit recipe edit', updated_at = ?
 WHERE status IN ('planned', 'running', 'needs_attention') AND session_logical_id = ?;
+
+-- name: DeleteBaselineByName :exec
+DELETE FROM baseline WHERE name = ?;
+
+-- name: DeleteBaselineByLogicalID :exec
+DELETE FROM baseline WHERE logical_id = ?;
+
+-- name: AbortReconcilesForPresetDelete :exec
+UPDATE reconcile_journal
+SET status = 'aborted', last_error = 'superseded by preset delete', updated_at = sqlc.arg(updated_at)
+WHERE status IN ('planned', 'running', 'needs_attention')
+  AND (session_name = sqlc.arg(session_name)
+       OR (CAST(sqlc.arg(session_logical_id) AS TEXT) != '' AND session_logical_id = CAST(sqlc.arg(session_logical_id) AS TEXT)));
+
+-- name: AbortReconcilesForReplacement :exec
+UPDATE reconcile_journal
+SET status = 'aborted', last_error = 'superseded by replacement instance', updated_at = ?
+WHERE status IN ('planned', 'running', 'needs_attention') AND session_logical_id = ?;

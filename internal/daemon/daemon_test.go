@@ -42,6 +42,37 @@ func TestConnectResultIPCLogsOutcomeAfterPickerSelection(t *testing.T) {
 	}
 }
 
+// Preset/Create/Zoxide failures happen before any runtime identity exists; they
+// must still reach the daemon log, while an identity-less success stays invalid.
+func TestConnectResultLogsFailureWithoutRuntimeIdentity(t *testing.T) {
+	old := log.Writer()
+	var captured bytes.Buffer
+	log.SetOutput(&captured)
+	t.Cleanup(func() { log.SetOutput(old) })
+	d := &Daemon{}
+	serve := func(req Request) Response {
+		t.Helper()
+		var response bytes.Buffer
+		if err := d.serveRequest(json.NewEncoder(&response), req); err != nil {
+			t.Fatal(err)
+		}
+		var ack Response
+		if err := json.NewDecoder(&response).Decode(&ack); err != nil {
+			t.Fatal(err)
+		}
+		return ack
+	}
+	if ack := serve(Request{Cmd: "connect-result", Name: "notes", Path: "/work/notes", Outcome: "failed", Error: "create project refused"}); !ack.OK {
+		t.Fatalf("identity-less failure rejected: %+v", ack)
+	}
+	if !strings.Contains(captured.String(), `name="notes"`) || !strings.Contains(captured.String(), "/work/notes") || !strings.Contains(captured.String(), "create project refused") {
+		t.Fatalf("identity-less failure not diagnosable in daemon log: %s", captured.String())
+	}
+	if ack := serve(Request{Cmd: "connect-result", Name: "notes", Outcome: "succeeded"}); ack.OK {
+		t.Fatal("identity-less success was accepted")
+	}
+}
+
 // newIsolated builds a daemon against a private tmux server and a private data
 // dir, so nothing here can reach the developer's real server, store, socket or
 // lock file. tmuxtest.Isolate proves the isolation before any teardown runs.

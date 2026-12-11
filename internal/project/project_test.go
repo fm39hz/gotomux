@@ -76,3 +76,18 @@ func TestProjectSessionSubdir(t *testing.T) {
 		t.Fatalf("name %q", name)
 	}
 }
+
+// A miss from a deep start must not become the answer for its ancestors.
+func TestFindProjectRootMissDoesNotPoisonAncestors(t *testing.T) {
+	base := t.TempDir()
+	deep := filepath.Join(base, "a", "b")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, found := FindRootStatus(deep); got != deep || found {
+		t.Fatalf("deep miss: got %q found=%v", got, found)
+	}
+	if got := FindProjectRoot(base); got != base {
+		t.Fatalf("ancestor resolved to its descendant: got %q want %q", got, base)
+	}
+}

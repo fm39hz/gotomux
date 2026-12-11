@@ -2,6 +2,7 @@ package template_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -22,6 +23,7 @@ type mockStorer struct {
 	presets  map[string]*model.Session
 	baseline map[string]*model.Session
 	ucalls   []string
+	replaced []string
 }
 
 func newMockStorer() *mockStorer {
@@ -47,6 +49,17 @@ func (m *mockStorer) SaveInitialBaseline(s *model.Session) error {
 		return err
 	}
 	return m.BindPresetIdentity(s)
+}
+
+func (m *mockStorer) SaveReplacementBaseline(s *model.Session, replacedLogicalID string) error {
+	if _, ok := m.presets[s.Name]; ok {
+		return errors.New("a preset now owns this name")
+	}
+	if current := m.baseline[s.Name]; current != nil && current.LogicalID != replacedLogicalID {
+		return errors.New("baseline changed concurrently")
+	}
+	m.replaced = append(m.replaced, replacedLogicalID)
+	return m.SaveBaseline(s)
 }
 
 func (m *mockStorer) BindPresetIdentity(s *model.Session) error {
@@ -164,6 +177,7 @@ func (m *mockStorer) ListShapes() ([]string, error) {
 type mockConnector struct {
 	tmux.Connector
 	has       bool
+	hasName   func(string) bool
 	loadCall  atomic.Int32
 	onConnect func()
 	session   *model.Session
@@ -181,7 +195,12 @@ func (m *mockConnector) ListLive(ctx context.Context) ([]tmux.LiveSession, error
 func (m *mockConnector) ConnectObserved(ctx context.Context, runtimeID, serverKey string) error {
 	return m.Connect(ctx, runtimeID, "")
 }
-func (m *mockConnector) Has(ctx context.Context, name string) bool { return m.has }
+func (m *mockConnector) Has(ctx context.Context, name string) bool {
+	if m.hasName != nil {
+		return m.hasName(name)
+	}
+	return m.has
+}
 func (m *mockConnector) Connect(ctx context.Context, name, cwd string) error {
 	if m.onConnect != nil {
 		m.onConnect()
@@ -578,5 +597,68 @@ func TestPresetConnectReleasesMutationLockBeforeInteractiveAttach(t *testing.T) 
 	}
 	if !called {
 		t.Fatal("attach did not run")
+	}
+}
+
+func orphanBaseline(name, cwd string) *model.Session {
+	return &model.Session{Name: name, Cwd: cwd, LogicalID: "00000000-0000-4000-8000-0000000000a1", Windows: []model.Window{{Name: "shell", Cwd: cwd, SlotID: "00000000-0000-4000-8000-0000000000a2", Panes: []model.Pane{{Cwd: cwd, SlotID: "00000000-0000-4000-8000-0000000000a3"}}}}}
+}
+
+// Zoxide/Create -> session dies -> Zoxide/Create again: the baseline left by the
+// first instance has no preset and no live owner, so it must not lock the name.
+func TestConnectProjectReplacesOrphanedBaseline(t *testing.T) {
+	st := newMockStorer()
+	orphan := orphanBaseline("notes", "/tmp")
+	st.baseline[orphan.Name] = orphan
+	ctl := &mockConnector{}
+	if err := template.ConnectProject(ctl, st, "notes", "/tmp"); err != nil {
+		t.Fatalf("orphaned baseline blocked a fresh create: %v", err)
+	}
+	if ctl.loadCall.Load() != 1 {
+		t.Fatalf("fresh instance not created: load calls %d", ctl.loadCall.Load())
+	}
+	got := st.baseline["notes"]
+	if got == nil || got.LogicalID == "" || got.LogicalID == orphan.LogicalID {
+		t.Fatalf("baseline not replaced by the new instance: %+v", got)
+	}
+	if len(st.replaced) != 1 || st.replaced[0] != orphan.LogicalID {
+		t.Fatalf("replacement did not name the orphaned identity: %v", st.replaced)
+	}
+}
+
+func TestConnectProjectAttachesRenamedLogicalOwner(t *testing.T) {
+	st := newMockStorer()
+	orphan := orphanBaseline("notes", "/tmp")
+	st.baseline[orphan.Name] = orphan
+	connected := false
+	ctl := &mockConnector{
+		has:       true,
+		hasName:   func(name string) bool { return name == "renamed" },
+		session:   &model.Session{Name: "renamed", LogicalID: orphan.LogicalID, TmuxID: "$7", ServerKey: "mock-server", Cwd: "/tmp"},
+		onConnect: func() { connected = true },
+	}
+	if err := template.ConnectProject(ctl, st, "notes", "/tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if !connected || ctl.loadCall.Load() != 0 || len(st.replaced) != 0 {
+		t.Fatalf("renamed live owner was duplicated instead of attached: connected=%v loads=%d replaced=%v", connected, ctl.loadCall.Load(), st.replaced)
+	}
+}
+
+func TestConnectProjectRefusesRenamedOwnerOfAnotherProject(t *testing.T) {
+	st := newMockStorer()
+	orphan := orphanBaseline("notes", "/tmp")
+	st.baseline[orphan.Name] = orphan
+	other := t.TempDir()
+	ctl := &mockConnector{
+		has:     true,
+		hasName: func(name string) bool { return name == "renamed" },
+		session: &model.Session{Name: "renamed", LogicalID: orphan.LogicalID, TmuxID: "$7", ServerKey: "mock-server", Cwd: other},
+	}
+	if err := template.ConnectProject(ctl, st, "notes", "/tmp"); err == nil {
+		t.Fatal("attached a live owner from another project")
+	}
+	if ctl.loadCall.Load() != 0 || st.baseline["notes"].LogicalID != orphan.LogicalID {
+		t.Fatal("refused connect still created an instance or touched the baseline")
 	}
 }

@@ -330,13 +330,16 @@ func (h *storeHandle) close() {
 	}
 }
 
-// recordOpenViaDaemon asks the daemon to record the open. Reports whether it
-// acknowledged; a false return means the caller must record locally.
+// reportConnectResultViaDaemon tells the daemon how a selection ended so it
+// lands in the gotomuxd journal. Successes are only telemetry for an observed
+// live session and need its runtime identity. Failures are always reported:
+// Preset/Create/Zoxide rows have no runtime identity, and a picker run from a
+// popup loses its stderr the moment the window closes.
 func reportConnectResultViaDaemon(enc *json.Encoder, dec *json.Decoder, item picker.Item, connectErr error) {
-	if item.RuntimeID == "" || item.ServerKey == "" {
+	if connectErr == nil && (item.RuntimeID == "" || item.ServerKey == "") {
 		return
 	}
-	request := daemon.Request{Cmd: "connect-result", Name: item.Name, RuntimeID: item.RuntimeID, ServerKey: item.ServerKey, Outcome: "succeeded"}
+	request := daemon.Request{Cmd: "connect-result", Name: item.Name, Path: item.Path, RuntimeID: item.RuntimeID, ServerKey: item.ServerKey, Outcome: "succeeded"}
 	if connectErr != nil {
 		request.Outcome = "failed"
 		request.Error = connectErr.Error()

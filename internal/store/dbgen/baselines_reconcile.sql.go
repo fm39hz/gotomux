@@ -27,6 +27,41 @@ func (q *Queries) AbortReconcilesForFreeze(ctx context.Context, arg AbortReconci
 	return err
 }
 
+const abortReconcilesForPresetDelete = `-- name: AbortReconcilesForPresetDelete :exec
+UPDATE reconcile_journal
+SET status = 'aborted', last_error = 'superseded by preset delete', updated_at = ?1
+WHERE status IN ('planned', 'running', 'needs_attention')
+  AND (session_name = ?2
+       OR (CAST(?3 AS TEXT) != '' AND session_logical_id = CAST(?3 AS TEXT)))
+`
+
+type AbortReconcilesForPresetDeleteParams struct {
+	UpdatedAt        int64
+	SessionName      string
+	SessionLogicalID string
+}
+
+func (q *Queries) AbortReconcilesForPresetDelete(ctx context.Context, arg AbortReconcilesForPresetDeleteParams) error {
+	_, err := q.db.ExecContext(ctx, abortReconcilesForPresetDelete, arg.UpdatedAt, arg.SessionName, arg.SessionLogicalID)
+	return err
+}
+
+const abortReconcilesForReplacement = `-- name: AbortReconcilesForReplacement :exec
+UPDATE reconcile_journal
+SET status = 'aborted', last_error = 'superseded by replacement instance', updated_at = ?
+WHERE status IN ('planned', 'running', 'needs_attention') AND session_logical_id = ?
+`
+
+type AbortReconcilesForReplacementParams struct {
+	UpdatedAt        int64
+	SessionLogicalID string
+}
+
+func (q *Queries) AbortReconcilesForReplacement(ctx context.Context, arg AbortReconcilesForReplacementParams) error {
+	_, err := q.db.ExecContext(ctx, abortReconcilesForReplacement, arg.UpdatedAt, arg.SessionLogicalID)
+	return err
+}
+
 const abortReconcilesForRevision = `-- name: AbortReconcilesForRevision :exec
 UPDATE reconcile_journal
 SET status = 'aborted', last_error = 'superseded by explicit recipe edit', updated_at = ?
@@ -181,6 +216,24 @@ func (q *Queries) CompleteReconcileJournal(ctx context.Context, arg CompleteReco
 		arg.ID,
 		arg.Status_2,
 	)
+	return err
+}
+
+const deleteBaselineByLogicalID = `-- name: DeleteBaselineByLogicalID :exec
+DELETE FROM baseline WHERE logical_id = ?
+`
+
+func (q *Queries) DeleteBaselineByLogicalID(ctx context.Context, logicalID string) error {
+	_, err := q.db.ExecContext(ctx, deleteBaselineByLogicalID, logicalID)
+	return err
+}
+
+const deleteBaselineByName = `-- name: DeleteBaselineByName :exec
+DELETE FROM baseline WHERE name = ?
+`
+
+func (q *Queries) DeleteBaselineByName(ctx context.Context, name string) error {
+	_, err := q.db.ExecContext(ctx, deleteBaselineByName, name)
 	return err
 }
 
