@@ -27,6 +27,7 @@ func (s *Store) Prune() {
 	// fork rows are currently write-only (nothing reads fork.body, and ForkHits
 	// has no production caller), so the plain age rule is harmless here.
 	_ = s.q.PruneFork(storeContext, cutoff)
+	_ = s.q.PruneToolBinding(storeContext, cutoff)
 }
 
 func (s *Store) RecordPlacement(shapeID, pattern string) error {

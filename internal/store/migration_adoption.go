@@ -331,6 +331,9 @@ func detectSchemaVersion(ctx context.Context, db *sql.DB, tables map[string]bool
 			version = 10
 		}
 	}
+	if version == 10 && tables["tool_binding"] {
+		version = 11
+	}
 	expectedTables := map[string]bool{
 		"session": true, "window": true, "pane": true, "usage": true,
 		"pair": true, "zox_meta": true, "zox_item": true, "shape": true,
@@ -345,6 +348,9 @@ func detectSchemaVersion(ctx context.Context, db *sql.DB, tables map[string]bool
 	}
 	if version >= 8 {
 		expectedTables["reconcile_journal"] = true
+	}
+	if version >= 11 {
+		expectedTables["tool_binding"] = true
 	}
 	for table := range tables {
 		if !expectedTables[table] {
@@ -395,6 +401,9 @@ func detectSchemaVersion(ctx context.Context, db *sql.DB, tables map[string]bool
 	if version >= 10 {
 		expectedColumns["pane"] = append(expectedColumns["pane"], "start_cmd")
 	}
+	if version >= 11 {
+		expectedColumns["tool_binding"] = []string{"root", "class", "tool", "hits", "last_seen"}
+	}
 	for table, expected := range expectedColumns {
 		found, err := columns(table)
 		if err != nil {
@@ -415,6 +424,9 @@ func detectSchemaVersion(ctx context.Context, db *sql.DB, tables map[string]bool
 	}
 	if version >= 9 {
 		expectedIndexes = append(expectedIndexes, "idx_preset_session_logical_id", "idx_preset_window_slot_id", "idx_preset_pane_slot_id")
+	}
+	if version >= 11 {
+		expectedIndexes = append(expectedIndexes, "idx_tool_binding_class_seen")
 	}
 	for _, index := range expectedIndexes {
 		var found int

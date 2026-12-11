@@ -89,6 +89,14 @@ type Sticky struct {
 	ShapeID string
 }
 
+type ToolBinding struct {
+	Root     string
+	Class    string
+	Tool     string
+	Hits     int64
+	LastSeen int64
+}
+
 type Transition struct {
 	Prev string
 	Next string
