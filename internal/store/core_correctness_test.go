@@ -55,3 +55,47 @@ func TestUpsertShapeByIDMergesDuplicateAndRepointsSticky(t *testing.T) {
 		t.Fatalf("owner body not updated: %q %v", body, ok)
 	}
 }
+
+// A save that displaces another preset at the same project root must take that
+// preset's baseline with it; otherwise the victim's name stays claimed by a
+// contract with no preset left to load it.
+func TestSaveDisplacingPresetDropsItsBaseline(t *testing.T) {
+	st := isolatedStore(t)
+	old := identifiedBaseline("old-proj", 300)
+	if _, _, err := st.SaveFreezeWithBaseline(old, old, "shape-a", "key-a", `{}`, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := st.GetBaseline("old-proj"); err != nil || b == nil {
+		t.Fatalf("setup baseline: %+v %v", b, err)
+	}
+	next := identifiedBaseline("new-proj", 400) // same cwd /work, other logical session
+	if err := st.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := st.ListNames(); len(names) != 1 || names[0] != "new-proj" {
+		t.Fatalf("presets: %v", names)
+	}
+	if b, err := st.GetBaseline("old-proj"); err != nil || b != nil {
+		t.Fatalf("displaced baseline survived: %+v %v", b, err)
+	}
+	if b, err := st.GetBaselineByLogicalID(old.LogicalID); err != nil || b != nil {
+		t.Fatalf("displaced baseline by logical id survived: %+v %v", b, err)
+	}
+}
+
+// Renaming keeps the logical session; its baseline must survive the save.
+func TestSaveRenameKeepsOwnBaseline(t *testing.T) {
+	st := isolatedStore(t)
+	p := identifiedBaseline("before", 500)
+	if _, _, err := st.SaveFreezeWithBaseline(p, p, "shape-b", "key-b", `{}`, false); err != nil {
+		t.Fatal(err)
+	}
+	revised := model.RecipeFromSession(*p)
+	revised.Name = "after"
+	if err := st.SaveRecipeRevision(revised, "before"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := st.GetBaselineByLogicalID(p.LogicalID); err != nil || b == nil {
+		t.Fatalf("own baseline lost on rename: %+v %v", b, err)
+	}
+}

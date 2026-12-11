@@ -30,20 +30,6 @@ func (q *Queries) DeleteSession(ctx context.Context, name string) error {
 	return err
 }
 
-const deleteSessionsByCwdExcept = `-- name: DeleteSessionsByCwdExcept :exec
-DELETE FROM session WHERE cwd = ? AND name != ?
-`
-
-type DeleteSessionsByCwdExceptParams struct {
-	Cwd  string
-	Name string
-}
-
-func (q *Queries) DeleteSessionsByCwdExcept(ctx context.Context, arg DeleteSessionsByCwdExceptParams) error {
-	_, err := q.db.ExecContext(ctx, deleteSessionsByCwdExcept, arg.Cwd, arg.Name)
-	return err
-}
-
 const insertPane = `-- name: InsertPane :exec
 INSERT INTO pane(window_id, idx, cwd, cmd, cmd_path, slot_id, start_cmd) VALUES(?, ?, ?, ?, ?, ?, ?)
 `

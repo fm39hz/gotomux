@@ -191,7 +191,7 @@ func savePresetTx(tx *sql.Tx, sess *model.Session) error {
 
 func saveRecipeTx(tx *sql.Tx, recipe model.Recipe) error {
 	now := time.Now().Unix()
-	if err := deleteSessionsForSave(tx, recipe.Name, recipe.Cwd); err != nil {
+	if err := deleteSessionsForSave(tx, recipe.Name, recipe.Cwd, recipe.LogicalID); err != nil {
 		return err
 	}
 	q := dbgen.New(tx)

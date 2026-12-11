@@ -197,38 +197,74 @@ func (s *Store) BindPresetIdentity(sess *model.Session) error {
 	return tx.Commit()
 }
 
-// deleteSessionsForSave removes presets that this Save should replace.
-func deleteSessionsForSave(tx *sql.Tx, name, cwd string) error {
+// deleteSessionsForSave removes presets that this Save should replace: the
+// same name, any other preset at the same project root (one preset per
+// project path), and legacy aliases of the name. A displaced preset goes with
+// its reconcile contract, as in Delete; leaving the baseline behind kept the
+// victim's name claimed with nothing left to load it.
+func deleteSessionsForSave(tx *sql.Tx, name, cwd, logicalID string) error {
 	q := dbgen.New(tx)
-	// exact name
 	if err := q.DeleteSession(storeContext, name); err != nil {
 		return err
 	}
-	// same project root -> one preset per project path
-	if cwd != "" {
-		if err := q.DeleteSessionsByCwdExcept(storeContext, dbgen.DeleteSessionsByCwdExceptParams{Cwd: cwd, Name: name}); err != nil {
-			return err
-		}
-	}
-	// legacy aliases: names that collapse to the same key without -/_
 	key := sessionAliasKey(name)
-	if key == "" {
-		return nil
-	}
-	rows, err := q.SessionNames(storeContext)
+	names, err := q.SessionNames(storeContext)
 	if err != nil {
 		return err
 	}
-	var victims []string
-	for _, n := range rows {
-		if n != name && sessionAliasKey(n) == key {
-			victims = append(victims, n)
+	for _, n := range names {
+		if n == name {
+			continue
 		}
-	}
-	for _, n := range victims {
-		if err := q.DeleteSession(storeContext, n); err != nil {
+		victim, err := q.PresetByName(storeContext, n)
+		if err != nil {
+			return fmt.Errorf("displaced preset %q lookup: %w", n, err)
+		}
+		sameRoot := cwd != "" && victim.Cwd == cwd
+		alias := key != "" && sessionAliasKey(n) == key
+		if !sameRoot && !alias {
+			continue
+		}
+		if err := dropDisplacedPreset(q, victim, logicalID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// dropDisplacedPreset deletes a preset displaced by a save of keepLogicalID,
+// with its baseline and open journals, unless they belong to keepLogicalID
+// itself (a rename keeps the same logical session).
+func dropDisplacedPreset(q *dbgen.Queries, victim dbgen.PresetByNameRow, keepLogicalID string) error {
+	if err := q.DeleteSession(storeContext, victim.Name); err != nil {
+		return err
+	}
+	ownLogical := victim.LogicalID != "" && victim.LogicalID == keepLogicalID
+	journalName := victim.Name
+	baselineLogical, err := q.BaselineLogicalIDByName(storeContext, victim.Name)
+	switch {
+	case err == nil && (keepLogicalID == "" || baselineLogical != keepLogicalID):
+		if err := q.DeleteBaselineByName(storeContext, victim.Name); err != nil {
+			return fmt.Errorf("displaced preset %q baseline: %w", victim.Name, err)
+		}
+	case err == nil:
+		journalName = "" // the baseline under that name is the one being saved
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("displaced preset %q baseline lookup: %w", victim.Name, err)
+	}
+	victimLogical := victim.LogicalID
+	if ownLogical {
+		victimLogical = ""
+	} else if victimLogical != "" {
+		if err := q.DeleteBaselineByLogicalID(storeContext, victimLogical); err != nil {
+			return fmt.Errorf("displaced preset %q baseline: %w", victim.Name, err)
+		}
+	}
+	if journalName == "" && victimLogical == "" {
+		return nil
+	}
+	if err := q.AbortReconcilesForPresetDelete(storeContext, dbgen.AbortReconcilesForPresetDeleteParams{UpdatedAt: time.Now().Unix(), SessionName: journalName, SessionLogicalID: victimLogical}); err != nil {
+		return fmt.Errorf("displaced preset %q reconcile journal: %w", victim.Name, err)
 	}
 	return nil
 }
