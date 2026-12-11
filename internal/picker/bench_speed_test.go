@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/fm39hz/gotomux/internal/config"
 	"github.com/fm39hz/gotomux/internal/project"
 	"github.com/fm39hz/gotomux/internal/store"
 	"github.com/fm39hz/gotomux/internal/tmux"
@@ -19,7 +20,7 @@ func BenchmarkReadyNoZoxide(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		st, err := store.Open()
+		st, err := benchStore(b)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -40,7 +41,7 @@ func BenchmarkReadyWithZoxide(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		st, err := store.Open()
+		st, err := benchStore(b)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -58,7 +59,7 @@ func BenchmarkReadyWithZoxide(b *testing.B) {
 
 func BenchmarkOpenStore(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		st, err := store.Open()
+		st, err := benchStore(b)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -112,7 +113,7 @@ func BenchmarkLoadPresetDetached(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	st, err := store.Open()
+	st, err := benchStore(b)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -211,3 +212,22 @@ func BenchmarkTmuxpLoadDetached(b *testing.B) {
 		_ = exec.Command("tmux", "kill-session", "-t", base).Run()
 	}
 }
+
+// benchStore opens a store in a data dir private to this benchmark. store.Open()
+// used the real data dir: `make bench` touched the developer's state.db, and in
+// CI the head run migrated the shared database so the base run (an older
+// schema) refused to open it.
+func benchStore(b *testing.B) (*store.Store, error) {
+	b.Helper()
+	// One dir per benchmark run, reused across its iterations, so the loop
+	// measures opening an existing database as it did before.
+	dir, ok := benchDirs.Load(b)
+	if !ok {
+		dir = b.TempDir()
+		benchDirs.Store(b, dir)
+		b.Cleanup(func() { benchDirs.Delete(b) })
+	}
+	return store.OpenWithConfig(&config.Config{DataDir: dir.(string)})
+}
+
+var benchDirs sync.Map

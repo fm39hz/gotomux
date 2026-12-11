@@ -208,4 +208,5 @@ func shapeBody(p *model.Session, forceDefault bool) (id, key, body string) {
 func observeAfterShape(st store.Storer, shapeID string, p *model.Session) {
 	ObservePlacement(st, shapeID, p)
 	ObserveForks(st, p)
+	ObserveTools(st, p)
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,9 +17,11 @@ import (
 
 	"github.com/fm39hz/gotomux/internal/config"
 	"github.com/fm39hz/gotomux/internal/gitinfo"
+	"github.com/fm39hz/gotomux/internal/project"
 	"github.com/fm39hz/gotomux/internal/store"
 	"github.com/fm39hz/gotomux/internal/template"
 	"github.com/fm39hz/gotomux/internal/tmux"
+	"github.com/fm39hz/gotomux/internal/toolclass"
 	"github.com/fm39hz/gotomux/internal/zoxide"
 )
 
@@ -74,8 +77,11 @@ type Daemon struct {
 	// cfgPtr holds the active configuration. Every reader goes through conf()
 	// at the moment of use — caching a *config.Config into a long-lived local
 	// is exactly what would make a SIGHUP reload invisible.
-	cfgPtr       atomic.Pointer[config.Config]
-	lastSeen     map[string]int64
+	cfgPtr   atomic.Pointer[config.Config]
+	lastSeen map[string]int64
+	// paneTools remembers the pane processes already counted toward
+	// tool_binding; only touched from syncNowInner, which never overlaps.
+	paneTools    map[string]bool
 	lastSeenMu   sync.Mutex
 	lastAttached map[string]int
 	stateVersion atomic.Int64
@@ -133,6 +139,7 @@ func (d *Daemon) ccTimeouts() int64 {
 
 func New(cfg *config.Config) (*Daemon, error) {
 	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
+	toolclass.Configure(cfg.Tools)
 	ctl, err := tmux.New()
 	if err != nil {
 		return nil, err
@@ -188,6 +195,7 @@ func (d *Daemon) ReloadConfig(cfg *config.Config) {
 	}
 	d.cfgPtr.Store(cfg)
 	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
+	toolclass.Configure(cfg.Tools)
 	log.Println("config reloaded")
 }
 
@@ -428,6 +436,9 @@ func (d *Daemon) syncNowInner() {
 			log.Printf("[store] [ERROR] snapshot refresh failed: usage=%v presets=%v; retaining previous cache", usageErr, presetErr)
 		}
 		sticky = template.StickyLabel(st)
+		if tmuxOK {
+			d.learnTools(st, sessions, now)
+		}
 	}
 
 	// Git labels are recomputed every sync, not once. They used to be resolved
@@ -812,4 +823,43 @@ func membershipEvent(line string) bool {
 		return true
 	}
 	return false
+}
+
+// paneToolOf is tmux.PaneTool; a variable so tests need no live processes.
+var paneToolOf = tmux.PaneTool
+
+// learnTools records each tool start it observes in a live session's project,
+// so a project's agent is known without ever freezing it. A pane process is
+// counted once, when it first appears with that foreground command: polling
+// the same claude every 10s must not outweigh a codex started twice. Panes
+// that disappear are forgotten, so starting the tool again counts again.
+func (d *Daemon) learnTools(st *store.Store, sessions []tmux.LiveSession, now int64) {
+	seen := make(map[string]bool, len(d.paneTools))
+	for _, s := range sessions {
+		if s.Path == "" {
+			continue
+		}
+		var root string
+		for _, p := range s.Panes {
+			if p.Dead || p.PID <= 0 || p.Cmd == "" {
+				continue
+			}
+			key := s.ServerKey + "\x00" + s.ID + "\x00" + strconv.Itoa(int(p.PID)) + "\x00" + p.Cmd
+			seen[key] = true
+			if d.paneTools[key] {
+				continue
+			}
+			class, tool, ok := template.PaneToolClass(paneToolOf(p.Cmd, p.Start, p.PID))
+			if !ok {
+				continue
+			}
+			if root == "" {
+				root = project.FindProjectRoot(s.Path)
+			}
+			if err := st.RecordToolUse(root, class, tool, now); err != nil {
+				log.Printf("[store] [WARN] record tool use: %v", err)
+			}
+		}
+	}
+	d.paneTools = seen
 }

@@ -30,6 +30,11 @@ var schemaDescriptions = map[string]string{
 	"icons":           "TUI glyphs: auto | nerd | ascii (default \"auto\").",
 	"autostart":       "Let the picker start gotomuxd when it is not running (default true).",
 	"prewarm":         "Page-cache warm on daemon start: auto (rotational disks) | on | off (default \"auto\").",
+	"tools":           "Extra tool classification: binaries per class, checked before the built-in vocabulary.",
+	"editor":          "Binaries classified as editors.",
+	"files":           "Binaries classified as file managers.",
+	"git":             "Binaries classified as git tools.",
+	"agent":           "Binaries classified as coding agents (e.g. [\"omp\"]).",
 }
 
 func GenerateFileSchema() []byte {
@@ -84,6 +89,9 @@ func writeSchemaProperty(b *bytes.Buffer, f reflect.StructField, indent string) 
 		writeSchemaProperties(b, typ, inner+"  ")
 		b.WriteString(inner + "},\n")
 		b.WriteString(inner + "\"additionalProperties\": false\n")
+	} else if typ.Kind() == reflect.Slice {
+		b.WriteString(inner + "\"type\": \"array\",\n")
+		b.WriteString(inner + "\"items\": { \"type\": " + quoteJSON(schemaType(typ.Elem())) + " }\n")
 	} else {
 		b.WriteString(inner + "\"type\": " + quoteJSON(schemaType(typ)) + "\n")
 	}

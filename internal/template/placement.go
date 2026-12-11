@@ -95,6 +95,7 @@ func bakeShape(st store.Storer, tmpl *model.Session, name, root, shapeID string)
 		}
 	}
 	children := project.Children(root)
+	tools := newToolResolver(st, tmpl, root)
 
 	for i, w := range tmpl.Windows {
 		n := len(w.Panes)
@@ -119,7 +120,7 @@ func bakeShape(st store.Storer, tmpl *model.Session, name, root, shapeID string)
 			}
 			cmd := ""
 			if j < len(w.Panes) {
-				cmd = w.Panes[j].Cmd
+				cmd = tools.resolve(w.Panes[j].Cmd)
 			}
 			pw.Panes[j] = model.Pane{Idx: j, Cwd: cwd, Cmd: cmd}
 			if j == 0 {

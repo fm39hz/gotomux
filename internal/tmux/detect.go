@@ -37,11 +37,15 @@ func SetProcCacheTTL(d time.Duration) {
 
 // loadProcIndex: one process table snapshot via gopsutil (no ps/fork).
 // Cached for proc_cache_ttl (default 2s) — pane commands rarely change mid-freeze.
-func loadProcIndex() *procIndex {
+func loadProcIndex() *procIndex { return procIndexSnapshot(false) }
+
+// procIndexSnapshot returns the cached snapshot, or a fresh one when it has
+// expired or fresh is set.
+func procIndexSnapshot(fresh bool) *procIndex {
 	procIdxMu.Lock()
 	defer procIdxMu.Unlock()
 
-	if procIdxCache != nil && time.Since(procIdxCachedAt) < procIdxTTL {
+	if !fresh && procIdxCache != nil && time.Since(procIdxCachedAt) < procIdxTTL {
 		return procIdxCache
 	}
 	idx := &procIndex{
@@ -79,10 +83,31 @@ func loadProcIndex() *procIndex {
 	return idx
 }
 
+// procCmdline reads one process's argv; a variable so tests can stub /proc.
+var procCmdline = func(pid int32) []string {
+	p, err := process.NewProcess(pid)
+	if err != nil {
+		return nil
+	}
+	argv, err := p.CmdlineSlice()
+	if err != nil {
+		return nil
+	}
+	return argv
+}
+
 // detectPaneCmd: non-shell current -> non-shell start -> tool in process tree.
-// Returns binary base name only (e.g. "nvim").
+// Returns binary base name only (e.g. "nvim"). An interpreter is never the
+// answer when its script can be named: tmux reports `node` for the pi agent,
+// which is a different tool from every other node program.
 func detectPaneCmd(currentCmd, startCmd string, pid int32, procs *procIndex) string {
 	if base := toolclass.Intent(currentCmd); base != "" {
+		if !toolclass.IsInterpreter(base) {
+			return base
+		}
+		if tool := scriptBehind(startCmd, pid, procs); tool != "" {
+			return tool
+		}
 		return base
 	}
 	if base := toolclass.Intent(startCmd); base != "" {
@@ -98,7 +123,38 @@ func detectPaneCmd(currentCmd, startCmd string, pid int32, procs *procIndex) str
 	if pid <= 0 || procs == nil {
 		return ""
 	}
-	return procs.findTool(pid, 4)
+	tool, tpid := procs.findTool(pid, 4)
+	if toolclass.IsInterpreter(tool) {
+		if script := toolclass.ScriptTool(procCmdline(tpid)); script != "" && !toolclass.IsInterpreter(script) {
+			return script
+		}
+	}
+	return tool
+}
+
+// scriptBehind names the script an interpreter pane runs: from the pane's start
+// command when it launched it (`pi`, `node cli.js`), else from the argv of the
+// interpreter process in the pane's tree (a shell where `pi` was typed).
+func scriptBehind(startCmd string, pid int32, procs *procIndex) string {
+	if tool := toolclass.ScriptTool(strings.Fields(startCmd)); tool != "" && !toolclass.IsShell(tool) && !toolclass.IsInterpreter(tool) {
+		return tool
+	}
+	if pid <= 0 || procs == nil {
+		return ""
+	}
+	if toolclass.IsInterpreter(procs.comm[pid]) {
+		if tool := toolclass.ScriptTool(procCmdline(pid)); tool != "" && !toolclass.IsInterpreter(tool) {
+			return tool
+		}
+	}
+	tool, tpid := procs.findTool(pid, 4)
+	if !toolclass.IsInterpreter(tool) {
+		return ""
+	}
+	if script := toolclass.ScriptTool(procCmdline(tpid)); !toolclass.IsInterpreter(script) {
+		return script
+	}
+	return ""
 }
 
 // resolvePaneCmdPath: absolute executable behind the detected tool name, for
@@ -143,7 +199,8 @@ func binBase(cmd string) string {
 }
 
 // findTool: BFS children; prefer toolclass preferred set, else first non-shell.
-func (p *procIndex) findTool(rootPID int32, maxDepth int) string {
+// Returns the tool name and the pid it was found at.
+func (p *procIndex) findTool(rootPID int32, maxDepth int) (string, int32) {
 	type node struct {
 		pid   int32
 		depth int
@@ -151,6 +208,7 @@ func (p *procIndex) findTool(rootPID int32, maxDepth int) string {
 	q := []node{{rootPID, 0}}
 	seen := map[int32]bool{rootPID: true}
 	var fallback string
+	var fallbackPID int32
 
 	for len(q) > 0 {
 		n := q[0]
@@ -159,10 +217,10 @@ func (p *procIndex) findTool(rootPID int32, maxDepth int) string {
 			name := p.comm[n.pid]
 			if name != "" {
 				if toolclass.IsPreferred(name) {
-					return name
+					return name, n.pid
 				}
 				if fallback == "" && !toolclass.IsShell(name) {
-					fallback = name
+					fallback, fallbackPID = name, n.pid
 				}
 			}
 		}
@@ -177,5 +235,28 @@ func (p *procIndex) findTool(rootPID int32, maxDepth int) string {
 			q = append(q, node{child, n.depth + 1})
 		}
 	}
-	return fallback
+	return fallback, fallbackPID
+}
+
+// PaneTool names the tool a live pane runs in its foreground, or "" for a
+// shell. It reads the process table only for an interpreter pane whose start
+// command does not name the script, so a poll stays cheap.
+func PaneTool(currentCmd, startCmd string, pid int32) string {
+	cur := toolclass.Intent(currentCmd)
+	if cur == "" {
+		return ""
+	}
+	if !toolclass.IsInterpreter(cur) {
+		return cur
+	}
+	if tool := scriptBehind(startCmd, 0, nil); tool != "" {
+		return tool
+	}
+	tool := detectPaneCmd(currentCmd, startCmd, pid, loadProcIndex())
+	if toolclass.IsInterpreter(tool) {
+		// The cached snapshot may predate the process: a script typed a
+		// moment ago is not in it yet. One fresh read settles it.
+		tool = detectPaneCmd(currentCmd, startCmd, pid, procIndexSnapshot(true))
+	}
+	return tool
 }

@@ -30,6 +30,9 @@ type Config struct {
 	// Prewarm gates the daemon's page-cache warm: "auto" (rotational disks
 	// only), "on", or "off".
 	Prewarm string
+	// Tools extends tool classification: class (editor, files, git, agent) ->
+	// binaries. Applied with toolclass.Configure at each entry point.
+	Tools map[string][]string
 }
 
 // defaults returns the canonical value of every setting.
@@ -88,6 +91,15 @@ type fileConfig struct {
 	PruneCutoff    *tomlDuration `toml:"prune_cutoff"`
 	Icons          *string       `toml:"icons"`
 	Daemon         *daemonConfig `toml:"daemon"`
+	Tools          *toolsConfig  `toml:"tools"`
+}
+
+// toolsConfig is the [tools] table: which binaries belong to which class.
+type toolsConfig struct {
+	Editor []string `toml:"editor"`
+	Files  []string `toml:"files"`
+	Git    []string `toml:"git"`
+	Agent  []string `toml:"agent"`
 }
 
 type daemonConfig struct {
@@ -146,6 +158,10 @@ func readFileConfig(path string) *fileConfig {
 		{"daemon", func(p toml.Primitive) error {
 			fc.Daemon = new(daemonConfig)
 			return md.PrimitiveDecode(p, fc.Daemon)
+		}},
+		{"tools", func(p toml.Primitive) error {
+			fc.Tools = new(toolsConfig)
+			return md.PrimitiveDecode(p, fc.Tools)
 		}},
 	} {
 		p, ok := raw[e.name]
@@ -212,6 +228,14 @@ func mergeFile(cfg *Config, fc *fileConfig) {
 	if fc.Daemon != nil {
 		apply(&cfg.Autostart, fc.Daemon.Autostart)
 		apply(&cfg.Prewarm, fc.Daemon.Prewarm)
+	}
+	if t := fc.Tools; t != nil {
+		cfg.Tools = map[string][]string{}
+		for class, bins := range map[string][]string{"editor": t.Editor, "files": t.Files, "git": t.Git, "agent": t.Agent} {
+			if len(bins) > 0 {
+				cfg.Tools[class] = bins
+			}
+		}
 	}
 }
 

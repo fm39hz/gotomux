@@ -62,7 +62,7 @@ internal/
   store/     SQLite: presets, usage, pairs, transitions, shapes, placement, forks, zox cache
   template/  shape derive/bake/label, JSON format, config-dir mirror, freeze glue
   tmux/      Ctl adapter over pinned gotmux executor/control transport, freeze, load, pane detect
-  toolclass/ hardcoded vocabulary: shell/editor/files/git/agent + chrome roles + icons
+  toolclass/ tool vocabulary (built-in + config [tools] + agent heuristic), script unwrapping, chrome roles, icons
 ```
 
 ### Two run modes — this is the main branch point
@@ -103,6 +103,9 @@ A **preset** is a full session instance (paths, commands). A **shape** is its *e
 - One shape is **sticky** (`sticky` table, single row). Creating a session from Create/Zoxide bakes the sticky shape into the project root (`template.ConnectProject` → `bakeShape`).
 - **Placement** (`template/placement.go`) learns per-pane cwd slots as a pattern string — `R` = project root, `C0`/`C1` = `project.Children(root)[k]`, panes joined by `,`, windows by `|`. Learned only from freeze; all-root patterns are not worth recording. Bake uses `BestPlacement` when confident, else all-root.
 - **Forks** (`template/fork.go`) learn window-level units keyed `paneCount|split|tools` (e.g. `2|even-vertical|nvim,`) with hit counters, so common window shapes can be recomposed.
+- **Tool binding** (`template/toolbind.go`, table `tool_binding`). The shape key hashes tool *classes*, so claude, codex and omp panes give one shape; its `agent` slot means "this project's agent". `bakeShape` resolves each bindable class (`editor`/`files`/`git`/`agent`) once per bake: the project's tool (most recent day, then most used, then name), else that class's tool used most recently anywhere, else the shape's own. A template that mixes two tools of one class keeps them; a learned name that is not on `PATH` is skipped. Learned on freeze (`ObserveTools`) and by the daemon from live panes (`learnTools`: one hit per pane process per foreground command, never per poll). **The choice is made only at bake**: the baked recipe carries the concrete command, so load, reload and reconcile of that session never consult bindings — learning only affects sessions baked later.
+- **Identifying a tool.** tmux and `/proc/<pid>/comm` report `node` for the pi agent (measured, both as the pane's start command and typed in a shell). Interpreter panes resolve to their script (`toolclass.ScriptTool`: `node …/bin/pi` → `pi`, `…/pi-coding-agent/dist/cli.js` → `pi-coding-agent`, `python -m aider` → `aider`), from the start command first, then the interpreter's argv. A cached process snapshot can predate a tool started moments ago, so `tmux.PaneTool` rereads it when the cache cannot name the script, and freeze always reads it fresh.
+- **Classifying a tool**: `[tools]` in config.toml first (a binary listed under two classes takes the first in editor, files, git, agent order — never map order), then the built-in vocabulary, then an agent name heuristic (`coding-agent`, `claude`, `codex`, …). Shells cannot be reclassified. `classify.WindowRole` uses the same vocabulary for window names.
 
 Placement and fork learning are silent and never user-facing. They fire from `observeAfterShape`, which runs via the event bus on `freeze.done` (or inline if no bus is set — `cmd/gotomuxd` sets none, `main.go` does via `initEventBus`).
 
@@ -155,7 +158,7 @@ To add a source: implement `Source`, register in `defaultSources`, and give it a
 
 ### Store
 
-`$XDG_DATA_HOME/gotomux/state.db`, pure-Go `modernc.org/sqlite`, WAL + `synchronous=NORMAL` + 1s busy timeout. Goose owns all schema changes; sqlc owns generated query plumbing. Migrations are additive, versioned, and immutable once released. Tables: `session`/`window`/`pane` (recipes, cascade delete), `baseline` (desired recipe plus last incarnation snapshot), `reconcile_journal`, `usage`, `pair`, `transition`, `zox_meta`/`zox_item`, `shape`, `sticky`, `placement`, `fork`.
+`$XDG_DATA_HOME/gotomux/state.db`, pure-Go `modernc.org/sqlite`, WAL + `synchronous=NORMAL` + 1s busy timeout. Goose owns all schema changes; sqlc owns generated query plumbing. Migrations are additive, versioned, and immutable once released. Tables: `session`/`window`/`pane` (recipes, cascade delete), `baseline` (desired recipe plus last incarnation snapshot), `reconcile_journal`, `usage`, `pair`, `transition`, `zox_meta`/`zox_item`, `shape`, `sticky`, `placement`, `fork`, `tool_binding`.
 
 The baseline envelope `logical_id` must agree with the `LogicalID` inside its JSON body; a mismatch is corruption and must be reported. Do not infer identity from names or rewrite unidentified legacy baselines during adoption. Explicit freeze may replace the desired baseline and atomically abort stale reconcile journals.
 
@@ -187,6 +190,7 @@ File keys (TOML, mirror the struct; unknown keys are reported and ignored, malfo
 | `icons` | `"auto"` | `auto` \| `nerd` \| `ascii` TUI glyphs |
 | `[daemon] autostart` | `true` | picker may start gotomuxd |
 | `[daemon] prewarm` | `"auto"` | `auto` (rotational disks) \| `on` \| `off` page-cache warm |
+| `[tools] editor/files/git/agent` | — | extra binaries per tool class, e.g. `agent = ["omp"]` |
 
 There are no `GOTOMUX_*` settings variables anymore. Genuinely env-only: `XDG_DATA_HOME` / `XDG_CONFIG_HOME` (locate directories), `EDITOR`/`VISUAL`, diagnostics and test gates (`GOTMUX_TRACE`, `STARTUP_BENCH`, …).
 

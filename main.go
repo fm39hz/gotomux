@@ -28,6 +28,7 @@ import (
 	"github.com/fm39hz/gotomux/internal/store"
 	"github.com/fm39hz/gotomux/internal/template"
 	"github.com/fm39hz/gotomux/internal/tmux"
+	"github.com/fm39hz/gotomux/internal/toolclass"
 )
 
 var (
@@ -55,6 +56,7 @@ func main() {
 	initEventBus()
 	cfg := config.Load()
 	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
+	toolclass.Configure(cfg.Tools)
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
