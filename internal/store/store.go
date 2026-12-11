@@ -59,7 +59,6 @@ type Storer interface {
 	CommitReconcile(sess *model.Session, journalID string) error
 	GetShapeMeta(id string) (ShapeMeta, bool)
 	SetShapeMirror(id, path, sig string) error
-	PutShape(id, key, body string) (outID string, created bool, err error)
 	UpsertShapeByID(id, key, body string) error
 	ListShapes() ([]string, error)
 	StickyID() string

@@ -143,13 +143,17 @@ func (s *Store) saveRecipeRevision(recipe model.Recipe, oldName string, expected
 			}
 		}
 	}
-	if err := saveRecipeTx(tx, recipe); err != nil {
-		return err
-	}
+	// A rename must free the old row first: the revised recipe keeps its
+	// logical and slot identities, which are unique across presets, so
+	// inserting before deleting failed whenever the cwd changed too (only a
+	// same-cwd rename was cleared early, by deleteSessionsForSave).
 	if oldName != "" && oldName != recipe.Name {
 		if err := dbgen.New(tx).DeleteSession(storeContext, oldName); err != nil {
 			return err
 		}
+	}
+	if err := saveRecipeTx(tx, recipe); err != nil {
+		return err
 	}
 	if recipe.LogicalID != "" {
 		q := dbgen.New(tx)
