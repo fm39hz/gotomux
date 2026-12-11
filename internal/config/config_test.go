@@ -154,3 +154,21 @@ func TestNormalizeRepairsJunkEnums(t *testing.T) {
 		t.Errorf("junk enum values not normalized: icons=%q prewarm=%q", c.Icons, c.Prewarm)
 	}
 }
+
+func TestToolsTableClassifiesBinaries(t *testing.T) {
+	writeConfig(t, `
+[tools]
+agent = ["omp", "mybot"]
+editor = ["kak"]
+`)
+	c := Load()
+	if got := c.Tools["agent"]; len(got) != 2 || got[0] != "omp" || got[1] != "mybot" {
+		t.Fatalf("agent tools = %v", got)
+	}
+	if got := c.Tools["editor"]; len(got) != 1 || got[0] != "kak" {
+		t.Fatalf("editor tools = %v", got)
+	}
+	if _, ok := c.Tools["git"]; ok {
+		t.Fatal("empty classes must not appear")
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/fm39hz/gotomux/internal/store"
 	"github.com/fm39hz/gotomux/internal/template"
 	"github.com/fm39hz/gotomux/internal/tmux"
+	"github.com/fm39hz/gotomux/internal/toolclass"
 	"github.com/fm39hz/gotomux/internal/zoxide"
 )
 
@@ -133,6 +134,7 @@ func (d *Daemon) ccTimeouts() int64 {
 
 func New(cfg *config.Config) (*Daemon, error) {
 	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
+	toolclass.Configure(cfg.Tools)
 	ctl, err := tmux.New()
 	if err != nil {
 		return nil, err
@@ -188,6 +190,7 @@ func (d *Daemon) ReloadConfig(cfg *config.Config) {
 	}
 	d.cfgPtr.Store(cfg)
 	tmux.SetProcCacheTTL(cfg.ProcCacheTTL)
+	toolclass.Configure(cfg.Tools)
 	log.Println("config reloaded")
 }
 

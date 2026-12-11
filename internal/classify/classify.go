@@ -84,17 +84,24 @@ func WindowRole(window model.Window) string {
 			return role
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(window.Name)) {
-	case "editor", "nvim", "vim", "vi", "helix":
-		return "editor"
-	case "files", "yazi", "lf", "ranger", "nnn", "broot":
-		return "files"
-	case "git", "lazygit", "gitui", "tig":
-		return "git"
-	case "agent", "codex", "claude", "opencode", "aider", "pi":
-		return "agent"
+	// Canonical names and tool names share the vocabulary in toolclass, so a
+	// window named after a new agent is an agent window without a second list.
+	name := strings.ToLower(strings.TrimSpace(window.Name))
+	switch name {
 	case "shell", "command":
 		return "shell"
+	case "":
+		return ""
+	}
+	switch toolclass.Classify(name) {
+	case toolclass.KindEditor:
+		return "editor"
+	case toolclass.KindFiles:
+		return "files"
+	case toolclass.KindGit:
+		return "git"
+	case toolclass.KindAgent:
+		return "agent"
 	default:
 		return ""
 	}

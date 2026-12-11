@@ -52,6 +52,33 @@
         }
       },
       "additionalProperties": false
+    },
+    "tools": {
+      "description": "Extra tool classification: binaries per class, checked before the built-in vocabulary.",
+      "type": "object",
+      "properties": {
+        "editor": {
+          "description": "Binaries classified as editors.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "files": {
+          "description": "Binaries classified as file managers.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "git": {
+          "description": "Binaries classified as git tools.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "agent": {
+          "description": "Binaries classified as coding agents (e.g. [\"omp\"]).",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

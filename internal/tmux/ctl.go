@@ -405,6 +405,10 @@ func (c *Ctl) Freeze(ctx context.Context, name string) (*model.Session, error) {
 		for len(parts) < 18 {
 			parts = append(parts, "")
 		}
+		if toolclass.IsInterpreter(parts[5]) {
+			needPS = true
+			break
+		}
 		if base := toolclass.Base(parts[5]); base == "" || toolclass.IsShell(base) {
 			if base := toolclass.Base(parts[6]); base == "" || toolclass.IsShell(base) {
 				needPS = true
