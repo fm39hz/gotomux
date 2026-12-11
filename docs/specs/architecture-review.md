@@ -77,9 +77,8 @@ Each fix has a test that fails on the old code.
   plans; exact rebuild kills windows by session *name*
   (`runner/exact.go`), unlike every other op.
 - **Role vocabulary** in `toolclass.ClassLabel`, `toolclass.ChromeRole`,
-  `classify.WindowRole`, `template/shape.go`; `ChromeRole` returns the agent
-  binary where the others return `"agent"`; `WindowRoleVersion` does not move
-  when `toolclass` changes.
+  `template/shape.go` (`classify.WindowRole` now uses `toolclass`);
+  `ChromeRole` returns the agent binary where the others return `"agent"`.
 - **Store.** Deferred transactions (`BEGIN`) risk `SQLITE_BUSY` between the
   daemon and the CLI; pragmas are applied with `db.Exec` on one connection
   instead of the DSN; schema is declared twice (migrations and
@@ -91,10 +90,9 @@ Each fix has a test that fails on the old code.
 
 ## Decisions needed before the next phase
 
-1. **Shape key: class or tool?** `ShapeKey` hashes tool *classes*, so
-   `helix+yazi` and `nvim+yazi` are one shape and the later save overwrites
-   the earlier. The code comment says this is intended; AGENTS.md describes
-   shapes by tool.
+1. ~~**Shape key: class or tool?**~~ Decided: class. The concrete tool is
+   bound per project (`tool_binding`) and resolved once at bake, so a session
+   never changes tool after it is created. See AGENTS.md, "Tool binding".
 2. **Ranking semantics.** Separate `Recency` (when) from `Frecency` (how
    often), or normalize both to one scale.
 3. **Telemetry key.** Moving usage/pair/transition from name to logical or
