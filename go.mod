@@ -13,13 +13,13 @@ require (
 	github.com/epilande/go-devicons v0.0.0-20250505162540-0661cab71a28
 	github.com/gofrs/flock v0.13.2
 	github.com/google/uuid v1.6.0
-	github.com/junegunn/fzf v0.75.0
+	github.com/junegunn/fzf v0.77.0
 	github.com/junegunn/go-shellwords v0.0.0-20250127100254-2aa3b3277741
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/richardwooding/projectdetect v0.8.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/zigai/gotmux v0.5.2
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
 )
 
